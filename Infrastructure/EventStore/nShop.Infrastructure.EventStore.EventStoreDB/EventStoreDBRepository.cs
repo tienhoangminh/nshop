@@ -103,7 +103,11 @@ public class EventStoreDBRepository(EventStoreClient client, IStreamNameMapper? 
             cancellationToken: cancellationToken
         );
 
-        return result.NextExpectedStreamRevision.ToUInt64();
+        var newVersion = result.NextExpectedStreamRevision.ToUInt64();
+
+        aggregate.Version = newVersion;
+
+        return newVersion;
     }
 
     public Task<ulong> DeleteAsync<T>(Guid id, T aggregate, ulong? version = null,

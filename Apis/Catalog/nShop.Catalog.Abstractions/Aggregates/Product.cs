@@ -227,6 +227,12 @@ public class Product : IAggregate, ITenancyEntity
             case VariantUnpublishedEvent e:
                 Apply(e);
                 break;
+            case VariantUpdatedEvent e:
+                Apply(e);
+                break;
+            case VariantPriceChangedEvent e:
+                Apply(e);
+                break;
 
             // Handle other events
         }
@@ -251,6 +257,7 @@ public class Product : IAggregate, ITenancyEntity
         Slug = evt.Slug;
         Images = evt.Images;
         Groups = evt.Groups;
+        CreatedAt = evt.Timestamp;
     }
 
     private void Apply(ProductUpdatedEvent evt)
@@ -404,6 +411,6 @@ public class Product : IAggregate, ITenancyEntity
 
     public void ResetEvents()
     {
-        throw new NotImplementedException();
+        _changes.Clear();
     }
 }
