@@ -7,6 +7,15 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <Protobuf Include="Protos\inventory.proto" GrpcServices="Server" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Grpc.AspNetCore" Version="2.80.0" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\nShop.Inventory.Application\nShop.Inventory.Application.csproj" />
         <ProjectReference Include="..\nShop.Inventory.Infrastructure\nShop.Inventory.Infrastructure.csproj" />
         <ProjectReference Include="..\..\..\nShop.ServiceDefaults\nShop.ServiceDefaults.csproj" />

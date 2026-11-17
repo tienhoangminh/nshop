@@ -1,0 +1,110 @@
+syntax = "proto3";
+
+option csharp_namespace = "nShop.Inventory.Api";
+
+package inventory;
+
+import "google/protobuf/timestamp.proto";
+
+service InventoryService {
+  rpc GetStockBalance (GetStockBalanceRequest) returns (StockBalanceResponse);
+  rpc ReserveStock (ReserveStockRequest) returns (StockReservationResponse);
+  rpc GetStockReservation (GetStockReservationRequest) returns (StockReservationResponse);
+  rpc ReleaseStockReservation (ReleaseStockReservationRequest) returns (StockReservationResponse);
+  rpc FulfillStockReservation (FulfillStockReservationRequest) returns (StockReservationResponse);
+  rpc ReceiveStock (ReceiveStockRequest) returns (StockBalanceResponse);
+  rpc AdjustStock (AdjustStockRequest) returns (StockBalanceResponse);
+  rpc ReturnStock (ReturnStockRequest) returns (StockBalanceResponse);
+  rpc TransferStock (TransferStockRequest) returns (TransferStockResponse);
+}
+
+message GetStockBalanceRequest {
+  string warehouse_id = 1;
+  string variant_id = 2;
+}
+
+message StockBalanceResponse {
+  string warehouse_id = 1;
+  string variant_id = 2;
+  string on_hand_quantity = 3;
+  string reserved_quantity = 4;
+  string available_quantity = 5;
+}
+
+message ReserveStockRequest {
+  string reservation_request_id = 1;
+  string warehouse_id = 2;
+  string variant_id = 3;
+  string quantity = 4;
+}
+
+message GetStockReservationRequest {
+  string reservation_id = 1;
+}
+
+message ReleaseStockReservationRequest {
+  string reservation_id = 1;
+}
+
+message FulfillStockReservationRequest {
+  string reservation_id = 1;
+}
+
+enum StockReservationStatus {
+  STOCK_RESERVATION_STATUS_UNSPECIFIED = 0;
+  STOCK_RESERVATION_STATUS_RESERVED = 1;
+  STOCK_RESERVATION_STATUS_RELEASED = 2;
+  STOCK_RESERVATION_STATUS_FULFILLED = 3;
+}
+
+message StockReservationResponse {
+  string reservation_id = 1;
+  string reservation_request_id = 2;
+  string warehouse_id = 3;
+  string variant_id = 4;
+  string quantity = 5;
+  StockReservationStatus status = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  google.protobuf.Timestamp released_at = 9;
+  google.protobuf.Timestamp fulfilled_at = 10;
+}
+
+message ReceiveStockRequest {
+  string warehouse_id = 1;
+  string variant_id = 2;
+  string quantity = 3;
+  string idempotency_key = 4;
+  string reference_id = 5;
+}
+
+message AdjustStockRequest {
+  string warehouse_id = 1;
+  string variant_id = 2;
+  string quantity_change = 3;
+  string idempotency_key = 4;
+  string reference_id = 5;
+}
+
+message ReturnStockRequest {
+  string warehouse_id = 1;
+  string variant_id = 2;
+  string quantity = 3;
+  string idempotency_key = 4;
+  string reference_id = 5;
+}
+
+message TransferStockRequest {
+  string source_warehouse_id = 1;
+  string destination_warehouse_id = 2;
+  string variant_id = 3;
+  string quantity = 4;
+  string transfer_id = 5;
+  string idempotency_key = 6;
+}
+
+message TransferStockResponse {
+  string transfer_id = 1;
+  string source_warehouse_id = 2;
+  string destination_warehouse_id = 3;
+}

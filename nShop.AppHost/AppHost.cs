@@ -26,8 +26,19 @@ var catalogApi =  builder.AddProject<Projects.nShop_Catalog_Api>("catalog-api")
     .WithReference(mongoDb)
     .WithReference(eventStore);
 
-builder.AddProject<Projects.nShop_Inventory_Api>("inventory-api")
+var inventoryApi = builder.AddProject<Projects.nShop_Inventory_Api>("inventory-api")
     .WithReference(inventoryDb)
     .WithReference(kafka);
+var authenticationAuthority = builder.Configuration["Authentication:Authority"];
+if (!string.IsNullOrWhiteSpace(authenticationAuthority))
+{
+    inventoryApi.WithEnvironment("Authentication:Authority", authenticationAuthority);
+}
+
+var authenticationAudience = builder.Configuration["Authentication:Audience"];
+if (!string.IsNullOrWhiteSpace(authenticationAudience))
+{
+    inventoryApi.WithEnvironment("Authentication:Audience", authenticationAudience);
+}
 
 builder.Build().Run();
