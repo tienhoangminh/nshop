@@ -34,6 +34,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\Apis\Inventory\nShop.Inventory.Api\nShop.Inventory.Api.csproj" />
+        <ProjectReference Include="..\..\Apis\Inventory\nShop.Inventory.Client\nShop.Inventory.Client.csproj" />
         <ProjectReference Include="..\..\Apis\Inventory\nShop.Inventory.Infrastructure\nShop.Inventory.Infrastructure.csproj" />
     </ItemGroup>
 
