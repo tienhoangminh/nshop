@@ -7,6 +7,12 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="MediatR" Version="12.4.1" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\nShop.Core\nShop.Core.csproj" />
         <ProjectReference Include="..\nShop.Inventory.Domain\nShop.Inventory.Domain.csproj" />
     </ItemGroup>
 
