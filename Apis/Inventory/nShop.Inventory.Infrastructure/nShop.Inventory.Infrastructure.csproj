@@ -12,10 +12,12 @@
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.1" />
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\..\..\Infrastructure\nShop.Infrastructure.EventBus.Kafka\nShop.Infrastructure.EventBus.Kafka.csproj" />
         <ProjectReference Include="..\nShop.Inventory.Application\nShop.Inventory.Application.csproj" />
         <ProjectReference Include="..\nShop.Inventory.Domain\nShop.Inventory.Domain.csproj" />
     </ItemGroup>
