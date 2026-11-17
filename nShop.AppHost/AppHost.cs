@@ -15,6 +15,7 @@ var kafka = builder.AddKafka("event-bus").WithKafkaUI();
 
 var catalogWriteDb = postgres.AddDatabase("catalog-db");
 var catalogReadDb = catalogWriteDb; // postgres.AddDatabase("catalog-db");
+var inventoryDb = postgres.AddDatabase("inventory-db");
 
 var mongoDb = builder.AddMongoDB("catalog-mongo-db").WithDataVolume(); // here we use MongoDB for both read/write model, but we can use different databases using replicas
 
@@ -24,5 +25,9 @@ var catalogApi =  builder.AddProject<Projects.nShop_Catalog_Api>("catalog-api")
     .WithReference(kafka)
     .WithReference(mongoDb)
     .WithReference(eventStore);
+
+builder.AddProject<Projects.nShop_Inventory_Api>("inventory-api")
+    .WithReference(inventoryDb)
+    .WithReference(kafka);
 
 builder.Build().Run();

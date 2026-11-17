@@ -17,6 +17,7 @@
     </ItemGroup>
 
     <ItemGroup>
+      <ProjectReference Include="..\Apis\Inventory\nShop.Inventory.Api\nShop.Inventory.Api.csproj" />
       <ProjectReference Include="..\Apis\Catalog\nShop.Catalog.Api\nShop.Catalog.Api.csproj" />
       <ProjectReference Include="..\Aspire\nShop.Aspire.EventStoreDB\nShop.Aspire.EventStoreDB.csproj" IsAspireProjectResource="false" />
     </ItemGroup>
