@@ -4,14 +4,11 @@ public class PublishCategoryHandler : IRequestHandler<PublishCategoryCommand, Re
 {
     private readonly IValidator<PublishCategoryCommand> validator;
     private readonly IEventRepository eventStore;
-    private readonly IMediator mediator;
 
-    public PublishCategoryHandler(IValidator<PublishCategoryCommand> validator, IEventRepository eventStore,
-        IMediator mediator)
+    public PublishCategoryHandler(IValidator<PublishCategoryCommand> validator, IEventRepository eventStore)
     {
         this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
         this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-        this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
     }
 
     public async Task<Result> Handle(PublishCategoryCommand command, CancellationToken cancellationToken)
@@ -34,13 +31,7 @@ public class PublishCategoryHandler : IRequestHandler<PublishCategoryCommand, Re
 
         await eventStore.UpdateAsync(category.CategoryId, category, cancellationToken: cancellationToken);
 
-        foreach (var @event in category.PendingEvents)
-        {
-            await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-        }
-
-        //Concern: Why not reset events here?
-        //category.ResetEvents();
+        category.ResetEvents();
 
         return Result.Success();
     }

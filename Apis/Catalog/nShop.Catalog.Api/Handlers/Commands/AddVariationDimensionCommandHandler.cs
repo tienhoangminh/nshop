@@ -1,4 +1,4 @@
-﻿using nShop.Catalog.Client.Abstractions.Dtos;
+using nShop.Catalog.Client.Abstractions.Dtos;
 
 namespace nShop.Catalog.Api.Handlers.Commands;
 
@@ -6,15 +6,13 @@ public class AddVariationDimensionCommandHandler : IRequestHandler<AddVariationD
 {
     private readonly IValidator<AddVariationDimensionsCommand> validator;
     private readonly IEventRepository eventStore;
-    private readonly IMediator mediator;
     private readonly ILogger<AddVariationDimensionCommandHandler> logger;
 
     public AddVariationDimensionCommandHandler(IValidator<AddVariationDimensionsCommand> validator,
-        IEventRepository eventStore, IMediator mediator, ILogger<AddVariationDimensionCommandHandler> logger)
+        IEventRepository eventStore, ILogger<AddVariationDimensionCommandHandler> logger)
     {
         this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
         this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-        this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
         this.logger = logger;
     }
 
@@ -43,10 +41,7 @@ public class AddVariationDimensionCommandHandler : IRequestHandler<AddVariationD
 
             await eventStore.UpdateAsync(product.Id, product, cancellationToken: cancellationToken);
 
-            foreach (var @event in product.PendingEvents)
-            {
-                await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-            }
+            product.ResetEvents();
 
             return Result.Success();
         }

@@ -1,4 +1,4 @@
-﻿using nShop.Shared;
+using nShop.Shared;
 
 namespace nShop.Catalog.Api.Handlers.Commands;
 
@@ -6,15 +6,13 @@ public class AddVariantCommandHandler : IRequestHandler<AddVariantCommand, Resul
 {
     private readonly IValidator<AddVariantCommand> validator;
     private readonly IEventRepository eventStore;
-    private readonly IMediator mediator;
     private readonly ILogger<AddVariantCommandHandler> logger;
 
     public AddVariantCommandHandler(IValidator<AddVariantCommand> validator, IEventRepository eventStore,
-        IMediator mediator, ILogger<AddVariantCommandHandler> logger)
+        ILogger<AddVariantCommandHandler> logger)
     {
         this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
         this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-        this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
         this.logger = logger;
     }
 
@@ -51,10 +49,7 @@ public class AddVariantCommandHandler : IRequestHandler<AddVariantCommand, Resul
 
             await eventStore.UpdateAsync(product.Id, product, cancellationToken: cancellationToken);
 
-            foreach (var @event in product.PendingEvents)
-            {
-                await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-            }
+            product.ResetEvents();
 
             return Result<AddVariantResponse>.Success(new AddVariantResponse() { VariantId = variantId });
         }

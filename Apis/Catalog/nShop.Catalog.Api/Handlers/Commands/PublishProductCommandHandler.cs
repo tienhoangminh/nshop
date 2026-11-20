@@ -1,18 +1,14 @@
-﻿
+
 namespace nShop.Catalog.Api.Handlers.Commands;
 
 public class PublishProductCommandHandler(
     IValidator<PublishProductCommand> validator,
-    IEventRepository eventStore,
-    IMediator mediator,
-    IMapper mapper) : IRequestHandler<PublishProductCommand, Result>
+    IEventRepository eventStore) : IRequestHandler<PublishProductCommand, Result>
 {
     private readonly IValidator<PublishProductCommand> validator =
         validator ?? throw new ArgumentNullException(nameof(validator));
 
     private readonly IEventRepository eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-    private readonly IMediator mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
-    private readonly IMapper mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
 
     public async Task<Result> Handle(PublishProductCommand command, CancellationToken cancellationToken)
     {
@@ -34,16 +30,7 @@ public class PublishProductCommandHandler(
 
         await eventStore.UpdateAsync(product.ProductId, product, cancellationToken: cancellationToken);
 
-        foreach (var @event in product.PendingEvents)
-        {
-            await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-        }
-
-        // var productPublishedEvent = new ProductPublishedIntegrationEvent()
-        // {
-        //     ProductId = command.ProductId,
-        // };
-        // await eventBus.PublishAsync(productPublishedEvent, cancellationToken);
+        product.ResetEvents();
 
         return Result.Success();
     }

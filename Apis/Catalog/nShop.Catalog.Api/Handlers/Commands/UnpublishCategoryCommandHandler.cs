@@ -1,17 +1,14 @@
-﻿namespace nShop.Catalog.Api.Handlers.Commands;
+namespace nShop.Catalog.Api.Handlers.Commands;
 
 public class UnpublishCategoryCommandHandler : IRequestHandler<UnpublishCategoryCommand, Result>
 {
     private readonly IValidator<UnpublishCategoryCommand> validator;
     private readonly IEventRepository eventStore;
-    private readonly IMediator mediator;
 
-    public UnpublishCategoryCommandHandler(IValidator<UnpublishCategoryCommand> validator, IEventRepository eventStore,
-        IMediator mediator)
+    public UnpublishCategoryCommandHandler(IValidator<UnpublishCategoryCommand> validator, IEventRepository eventStore)
     {
         this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
         this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-        this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
     }
 
     public async Task<Result> Handle(UnpublishCategoryCommand command, CancellationToken cancellationToken)
@@ -34,12 +31,7 @@ public class UnpublishCategoryCommandHandler : IRequestHandler<UnpublishCategory
 
         await eventStore.UpdateAsync(category.CategoryId, category, cancellationToken: cancellationToken);
 
-        foreach (var @event in category.PendingEvents)
-        {
-            await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-        }
-
-        //category.ResetEvents();
+        category.ResetEvents();
 
         return Result.Success();
     }

@@ -1,17 +1,15 @@
-﻿namespace nShop.Catalog.Api.Handlers.Commands
+namespace nShop.Catalog.Api.Handlers.Commands
 {
     public class UpdateVariantPriceCommandHandler : IRequestHandler<UpdateVariantPriceRequest, Result>
     {
         private readonly IValidator<UpdateVariantPriceRequest> validator;
         private readonly IEventRepository eventStore;
-        private readonly IMediator mediator;
         private readonly ILogger<UpdateVariantCommandHandler> logger;
 
-        public UpdateVariantPriceCommandHandler(IValidator<UpdateVariantPriceRequest> validator, IEventRepository eventStore, IMediator mediator, ILogger<UpdateVariantCommandHandler> logger)
+        public UpdateVariantPriceCommandHandler(IValidator<UpdateVariantPriceRequest> validator, IEventRepository eventStore, ILogger<UpdateVariantCommandHandler> logger)
         {
             this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
             this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-            this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
             this.logger = logger;
         }
 
@@ -38,10 +36,7 @@
 
                 await eventStore.UpdateAsync(product.Id, product, cancellationToken: cancellationToken);
 
-                foreach (var @event in product.PendingEvents)
-                {
-                    await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-                }
+                product.ResetEvents();
 
                 return Result.Success();
             }

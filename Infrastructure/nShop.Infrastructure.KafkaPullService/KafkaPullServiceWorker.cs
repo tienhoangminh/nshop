@@ -93,11 +93,15 @@ public class KafkaPullServiceWorker(
 
     private async Task ProcessMessageAsync(Message<string, string> message, CancellationToken cancellationToken)
     {
-        var eventType = GetEventType(message.Key);
+        var typeKey = message.Headers != null && message.Headers.TryGetLastBytes("event-type", out var typeBytes)
+            ? System.Text.Encoding.UTF8.GetString(typeBytes)
+            : message.Key;
+
+        var eventType = GetEventType(typeKey);
         
         if (eventType == null)
         {
-            _logger.LogWarning("Event type {k} not found", message.Key);
+            _logger.LogWarning("Event type {k} not found", typeKey);
             return;
         }
         
