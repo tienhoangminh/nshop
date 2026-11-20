@@ -8,6 +8,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\nShop.Catalog.SyncService.Abstractions\nShop.Catalog.SyncService.Abstractions.csproj" />
+      <ProjectReference Include="..\nShop.Catalog.ReadModels.MongoDb\nShop.Catalog.ReadModels.MongoDb.csproj" />
     </ItemGroup>
 
     <ItemGroup>

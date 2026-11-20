@@ -6,13 +6,11 @@ public class CreateCategoryCommandHandler : IRequestHandler<CreateCategoryComman
 {
     private readonly IValidator<CreateCategoryCommand> validator;
     private readonly IEventRepository eventStore;
-    private readonly IMediator mediator;
 
-    public CreateCategoryCommandHandler(IValidator<CreateCategoryCommand> validator, IEventRepository eventStore, IMediator mediator)
+    public CreateCategoryCommandHandler(IValidator<CreateCategoryCommand> validator, IEventRepository eventStore)
     {
         this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
         this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-        this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
     }
     
     public async Task<Result<CreateCategoryResponse>> Handle(CreateCategoryCommand command, CancellationToken cancellationToken)
@@ -24,14 +22,9 @@ public class CreateCategoryCommandHandler : IRequestHandler<CreateCategoryComman
         }
         
         var id = GuidHelpers.NewGuidVersion7();
-        var category = Category.Create(id, Guid.Empty, command.Name, string.Empty);
+        var category = Category.Create(id, command.TenantId, command.ParentId, command.Name, command.Slug);
 
         await eventStore.AddAsync(id, category, cancellationToken);
-
-        foreach (var @event in category.PendingEvents)
-        {
-            await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-        }
 
         category.ResetEvents();
 

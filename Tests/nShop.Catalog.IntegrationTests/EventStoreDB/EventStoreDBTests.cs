@@ -2,6 +2,7 @@ using System.Text.Json;
 using DotNet.Testcontainers.Containers;
 using EventStore.Client;
 using nShop.Catalog.Aggregates;
+using nShop.Catalog.DomainEvents;
 using nShop.Core;
 using nShop.Infrastructure.EventStore.EventStoreDB;
 using Testcontainers.KurrentDb;
@@ -183,6 +184,66 @@ public class EventStoreDBTests
 
         // Replaying events must not create new pending events
         Assert.Empty(actual.PendingEvents);
+    }
+
+    [Fact]
+    public async Task Should_Persist_And_Replay_Category_Data_And_Updates()
+    {
+        await using var container = new KurrentDbBuilder(
+            "kurrentplatform/kurrentdb:25.1"
+        ).Build();
+
+        await container.StartAsync();
+
+        var connectionString = $"esdb://{container.Hostname}:{container.GetMappedPublicPort(2113)}?tls=false";
+        await using var client = new EventStoreClient(EventStoreClientSettings.Create(connectionString));
+        var repository = new EventStoreDBRepository(client);
+
+        var categoryId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var timestamp = DateTime.UtcNow;
+        var category = Category.Create(categoryId, tenantId, parentId, "Books", "books", timestamp);
+        var createdEvent = Assert.IsType<CategoryCreatedEvent>(Assert.Single(category.PendingEvents));
+
+        Assert.Equal(tenantId, createdEvent.TenantId);
+        Assert.Equal(parentId, createdEvent.ParentId);
+        Assert.Equal("Books", createdEvent.Name);
+        Assert.Equal("books", createdEvent.Slug);
+        Assert.Equal(timestamp, createdEvent.Timestamp);
+
+        await repository.AddAsync(categoryId, category);
+        category.ResetEvents();
+
+        var reloaded = await repository.FindAsync<Category>(categoryId);
+        Assert.NotNull(reloaded);
+        Assert.Equal(categoryId, reloaded.Id);
+        Assert.Equal(tenantId, reloaded.TenantId);
+        Assert.Equal(parentId, reloaded.ParentId);
+        Assert.Equal("Books", reloaded.Name);
+        Assert.Equal("books", reloaded.Slug);
+        Assert.Equal(timestamp, reloaded.CreatedAt);
+        Assert.Equal(timestamp, reloaded.UpdatedAt);
+
+        reloaded.Update("Updated Books", "updated-books", null);
+        await repository.UpdateAsync(categoryId, reloaded);
+
+        var updated = await repository.FindAsync<Category>(categoryId);
+        Assert.NotNull(updated);
+        Assert.Equal(tenantId, updated.TenantId);
+        Assert.Null(updated.ParentId);
+        Assert.Equal("Updated Books", updated.Name);
+        Assert.Equal("updated-books", updated.Slug);
+        Assert.Equal(timestamp, updated.CreatedAt);
+        Assert.True(updated.UpdatedAt >= timestamp);
+
+        var rootCategoryId = Guid.NewGuid();
+        var rootCategory = Category.Create(rootCategoryId, tenantId, null, "Root", "root", timestamp);
+        await repository.AddAsync(rootCategoryId, rootCategory);
+        var reloadedRoot = await repository.FindAsync<Category>(rootCategoryId);
+        Assert.NotNull(reloadedRoot);
+        Assert.Null(reloadedRoot.ParentId);
+        Assert.Equal(tenantId, reloadedRoot.TenantId);
     }
 
     [Fact]

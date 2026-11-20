@@ -4,19 +4,13 @@ namespace nShop.Catalog.Api.Handlers.Commands;
 
 public class UpdateProductCommandHandler : IRequestHandler<UpdateProductCommand, Result>
 {
-    private readonly IValidator<UpdateProductCommand> validator;
     private readonly IEventRepository eventStore;
-    private readonly IMediator mediator;
-    private readonly IMapper mapper;
     private readonly ILogger<UpdateProductCommandHandler> logger;
 
-    public UpdateProductCommandHandler(IValidator<UpdateProductCommand> validator, IEventRepository eventStore,
-        IMediator mediator, IMapper mapper, ILogger<UpdateProductCommandHandler> logger)
+    public UpdateProductCommandHandler(IEventRepository eventStore,
+        ILogger<UpdateProductCommandHandler> logger)
     {
-        this.validator = validator ?? throw new ArgumentNullException(nameof(validator));
         this.eventStore = eventStore ?? throw new ArgumentNullException(nameof(eventStore));
-        this.mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
-        this.mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         this.logger = logger;
     }
 
@@ -24,13 +18,6 @@ public class UpdateProductCommandHandler : IRequestHandler<UpdateProductCommand,
     {
         try
         {
-            var validationResult = await validator.ValidateAsync(request, cancellationToken);
-            if (!validationResult.IsValid)
-            {
-                return Result.Failure(validationResult.Errors.Select(e =>
-                    new Core.SeedWork.Results.ValidationError(e.PropertyName, e.ErrorMessage)));
-            }
-
             var product =
                 await eventStore.FindAsync<Product>(request.ProductId, null, cancellationToken: cancellationToken);
             if (product == null)
@@ -43,13 +30,7 @@ public class UpdateProductCommandHandler : IRequestHandler<UpdateProductCommand,
 
             await eventStore.UpdateAsync(product.Id, product, cancellationToken: cancellationToken);
 
-            foreach (var @event in product.PendingEvents)
-            {
-                await mediator.Publish(new DomainEventWrapper(@event), cancellationToken);
-            }
-
-            //var productUpdatedEvent = mapper.Map<ProductUpdatedIntegrationEvent>(product);
-            //await eventBus.PublishAsync(productUpdatedEvent, cancellationToken);
+            product.ResetEvents();
 
             return Result.Success();
         }

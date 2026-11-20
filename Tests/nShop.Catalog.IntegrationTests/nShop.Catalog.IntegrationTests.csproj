@@ -11,6 +11,7 @@
 
     <ItemGroup>
         <PackageReference Include="coverlet.collector" Version="6.0.0" />
+        <PackageReference Include="EventStore.Client.Grpc.PersistentSubscriptions" Version="23.3.9" />
         <PackageReference Include="EventStore.Client.Grpc.Streams" Version="23.3.9" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
         <PackageReference Include="Testcontainers" Version="4.17.0" />
@@ -27,6 +28,8 @@
 
     <ItemGroup>
       <ProjectReference Include="..\..\Apis\Catalog\nShop.Catalog.Abstractions\nShop.Catalog.Abstractions.csproj" />
+      <ProjectReference Include="..\..\Apis\Catalog\nShop.Catalog.Api\nShop.Catalog.Api.csproj" />
+      <ProjectReference Include="..\..\Apis\Catalog\nShop.Catalog.SyncService.MongoDb\nShop.Catalog.SyncService.MongoDb.csproj" />
       <ProjectReference Include="..\..\Infrastructure\EventStore\nShop.Infrastructure.EventStore.EventStoreDB\nShop.Infrastructure.EventStore.EventStoreDB.csproj" />
     </ItemGroup>
 

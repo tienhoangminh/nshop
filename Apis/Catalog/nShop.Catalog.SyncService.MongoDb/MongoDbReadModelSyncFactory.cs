@@ -29,7 +29,10 @@ public class MongoDbReadModelSyncFactory : IReadModelSyncFactory
 
     public IReadModelSyncDataReader<T> GetReader<T>() where T : class, IDto
     {
-        return new MongoDbReadModelSyncDataReader<T>(mongoDbClient, database, loggerFactory.CreateLogger<MongoDbReadModelSyncDataReader<T>>());
+        return new MongoDbReadModelSyncDataReader<T>(
+            mongoDbClient,
+            database,
+            loggerFactory.CreateLogger<MongoDbReadModelSyncDataReader<T>>());
     }
 }
 
