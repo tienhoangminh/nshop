@@ -5,7 +5,7 @@ public class Category : IAggregate, ITenancyEntity
     public Guid Id { get; private set; }
     public Guid CategoryId => Id;
     public Guid TenantId { get; set; }
-    public Guid ParentId { get; set; }
+    public Guid? ParentId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;
     public CategoryStates State { get; set; }
@@ -30,18 +30,34 @@ public class Category : IAggregate, ITenancyEntity
         }
     }
     
-    public static Category Create(Guid id, Guid parentId, string name, string slug)
+    public static Category Create(Guid id, Guid tenantId, Guid? parentId, string name, string slug,
+        DateTime? timeStamp = null)
     {
         var category = new Category();
-        var @event = new CategoryCreatedEvent { CategoryId = id, ParentId = parentId, Name = name, Slug = slug, Timestamp = DateTime.UtcNow };
+        var @event = new CategoryCreatedEvent
+        {
+            CategoryId = id,
+            TenantId = tenantId,
+            ParentId = NormalizeLegacyParentId(parentId),
+            Name = name,
+            Slug = slug,
+            Timestamp = timeStamp ?? DateTime.UtcNow
+        };
         category.Apply(@event);
         category._changes.Add(@event);
         return category;
     }
 
-    public Category Update(string name, string slug, Guid parentId)
+    public Category Update(string name, string slug, Guid? parentId)
     {
-        var @event = new CategoryUpdatedEvent { CategoryId = CategoryId, Name = name, Slug = slug, ParentId = parentId, Timestamp = DateTime.UtcNow };
+        var @event = new CategoryUpdatedEvent
+        {
+            CategoryId = CategoryId,
+            Name = name,
+            Slug = slug,
+            ParentId = NormalizeLegacyParentId(parentId),
+            Timestamp = DateTime.UtcNow
+        };
         Apply(@event);
         _changes.Add(@event);
         return this;
@@ -72,17 +88,18 @@ public class Category : IAggregate, ITenancyEntity
     private void Apply(CategoryCreatedEvent e)
     {
         Id = e.CategoryId;
+        TenantId = e.TenantId;
         Name = e.Name;
         CreatedAt = e.Timestamp;
         UpdatedAt = e.Timestamp;
         Slug = e.Slug;
-        ParentId = e.ParentId;
+        ParentId = NormalizeLegacyParentId(e.ParentId);
     }
 
     private void Apply(CategoryUpdatedEvent e)
     {
         Name = e.Name;
-        ParentId = e.ParentId;
+        ParentId = NormalizeLegacyParentId(e.ParentId);
         Slug = e.Slug;
 
         UpdatedAt = e.Timestamp;
@@ -125,6 +142,9 @@ public class Category : IAggregate, ITenancyEntity
     {
         _changes.Clear();
     }
+
+    private static Guid? NormalizeLegacyParentId(Guid? parentId) =>
+        parentId == Guid.Empty ? null : parentId;
 }
 
 public enum CategoryStates {

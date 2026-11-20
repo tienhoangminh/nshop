@@ -13,7 +13,9 @@ internal class CatalogEvent2DtoProfile : Profile
             );
 
         CreateMap<CategoryCreatedEvent, CategoryDto>()
-            .ForMember(dest => dest.Id, opt => opt.MapFrom(src => src.CategoryId));
+            .ForMember(dest => dest.Id, opt => opt.MapFrom(src => src.CategoryId))
+            .ForMember(dest => dest.CreatedAt, opt => opt.MapFrom(src => src.Timestamp))
+            .ForMember(dest => dest.UpdatedAt, opt => opt.MapFrom(src => src.Timestamp));
         
         CreateMap<VariantCreatedEvent, ProductVariantDto>()
             .ForMember(dest => dest.Id, opt => opt.MapFrom(src => src.VariantId))
