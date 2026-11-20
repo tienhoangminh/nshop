@@ -8,8 +8,7 @@ internal partial class CatalogApi
     public override async Task<GrpcAddVariationDimensionsResponse> AddVariationDimensions(
         GrpcAddVariationDimensionsRequest request, ServerCallContext context)
     {
-        if (Guid.TryParse(request.ProductId, out Guid productId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid ProductId"));
+        var productId = ParseGuid(request.ProductId, nameof(request.ProductId));
 
         var command = new AddVariationDimensionsCommand()
         {
@@ -18,9 +17,14 @@ internal partial class CatalogApi
             {
                 Name = d.Name,
                 DisplayName = d.DisplayName,
-                DisplayStyle = d.DisplayStyle == GrpcVariationDimensionDisplayStyles.Color
-                    ? VariationDisplayStyles.Color
-                    : VariationDisplayStyles.Text,
+                DisplayStyle = d.DisplayStyle switch
+                {
+                    GrpcVariationDimensionDisplayStyles.Text => VariationDisplayStyles.Text,
+                    GrpcVariationDimensionDisplayStyles.Color => VariationDisplayStyles.Color,
+                    _ => throw new RpcException(new Status(
+                        StatusCode.InvalidArgument,
+                        $"Invalid display style for dimension '{d.Name}'"))
+                },
                 Values = [.. d.Values]
             }).ToArray()
 
@@ -35,7 +39,6 @@ internal partial class CatalogApi
             };
         }
 
-        throw new RpcException(new Status(StatusCode.Internal,
-            result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
+        throw CreateRpcException(result.Status, result.Errors);
     }
 }

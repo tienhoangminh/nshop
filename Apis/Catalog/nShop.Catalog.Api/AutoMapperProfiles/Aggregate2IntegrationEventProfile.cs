@@ -16,6 +16,8 @@ public class Aggregate2IntegrationEventProfile : Profile
         CreateMap<ProductCreatedEvent, ProductCreatedIntegrationEvent>();
 
         CreateMap<ProductUpdatedEvent, ProductUpdatedIntegrationEvent>();
+        CreateMap<ProductPublishedEvent, ProductPublishedIntegrationEvent>();
+        CreateMap<ProductUnpublishedEvent, ProductUnpublishedIntegrationEvent>();
         CreateMap<VariationDimensionAddedEvent, VariationDimensionAddedIntegrationEvent>();
         CreateMap<VariantPriceChangedEvent, VariantPriceChangedIntegrationEvent>();
         CreateMap<VariantUpdatedEvent, VariantUpdatedIntegrationEvent>();

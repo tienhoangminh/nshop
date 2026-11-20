@@ -7,54 +7,66 @@ internal partial class CatalogApi
     public override async Task<GrpcAddVariantResponse> AddVariant(GrpcAddVariantRequest request,
         ServerCallContext context)
     {
-        if (Guid.TryParse(request.ProductId, out Guid productId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid ProductId"));
-
-        var command = mapper.Map<AddVariantCommand>(request);
+        var command = new AddVariantCommand
+        {
+            ProductId = ParseGuid(request.ProductId, nameof(request.ProductId)),
+            Name = request.Name,
+            Sku = request.Sku,
+            Price = request.Price,
+            DiscountPrice = request.DiscountPrice,
+            DimensionValues = request.DimensionValues
+                .Select(value => new AddVariantDimensionValue { Name = value.Name, Value = value.Value })
+                .ToList()
+        };
 
         var result = await mediator.Send(command);
 
         if (result.IsSuccess)
         {
-            return new GrpcAddVariantResponse
+            if (result.Value == null)
             {
-            };
+                throw new RpcException(new Status(StatusCode.Internal, "Add variant returned no result."));
+            }
+
+            return new GrpcAddVariantResponse { VariantId = result.Value.VariantId.ToString() };
         }
 
-        throw new RpcException(new Status(StatusCode.Internal,
-            result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
+        throw CreateRpcException(result.Status, result.Errors);
     }
 
     public override async Task<GrpcUpdateVariantResponse> UpdateVariant(GrpcUpdateVariantRequest request,
         ServerCallContext context)
     {
-        if (Guid.TryParse(request.VariantId, out Guid variantId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid VariantId"));
-
-        var command = mapper.Map<UpdateVariantCommand>(request);
+        var command = new UpdateVariantCommand
+        {
+            ProductId = ParseGuid(request.ProductId, nameof(request.ProductId)),
+            VariantId = ParseGuid(request.VariantId, nameof(request.VariantId)),
+            Name = request.Name,
+            Sku = request.Sku
+        };
 
         var result = await mediator.Send(command);
 
         if (result.IsSuccess)
         {
-            return new GrpcUpdateVariantResponse
-            {
-            };
+            return new GrpcUpdateVariantResponse();
         }
         else
         {
-            throw new RpcException(new Status(StatusCode.Internal,
-                result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
+            throw CreateRpcException(result.Status, result.Errors);
         }
     }
 
     public override async Task<GrpcUpdateVariantPriceResponse> UpdateVariantPrice(GrpcUpdateVariantPriceRequest request,
         ServerCallContext context)
     {
-        if (Guid.TryParse(request.VariantId, out Guid variantId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid VariantId"));
-
-        var command = mapper.Map<UpdateVariantPriceRequest>(request);
+        var command = new UpdateVariantPriceRequest
+        {
+            ProductId = ParseGuid(request.ProductId, nameof(request.ProductId)),
+            VariantId = ParseGuid(request.VariantId, nameof(request.VariantId)),
+            Price = request.Price,
+            DiscountPrice = request.DiscountPrice
+        };
 
         var result = await mediator.Send(command);
 
@@ -64,8 +76,7 @@ internal partial class CatalogApi
         }
         else
         {
-            throw new RpcException(new Status(StatusCode.Internal,
-                result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
+            throw CreateRpcException(result.Status, result.Errors);
         }
     }
 }

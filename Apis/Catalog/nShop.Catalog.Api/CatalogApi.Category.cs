@@ -6,43 +6,30 @@ internal partial class CatalogApi
 {
     public override async Task<GrpcCreateCategoryResponse> CreateCategory(GrpcCreateCategoryRequest request, ServerCallContext context)
     {
-        if (Guid.TryParse(request.TenantId, out Guid tenantId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid TenantId"));
-        if (Guid.TryParse(request.ParentId, out Guid parentId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid ParentId"));
-        try
+        var command = new CreateCategoryCommand(
+            ParseGuid(request.TenantId, nameof(request.TenantId)),
+            ParseOptionalGuid(request.ParentId, nameof(request.ParentId)),
+            request.Name,
+            request.Slug);
+
+        var result = await mediator.Send(command);
+        if (!result.IsSuccess || result.Value == null)
         {
-            var command = mapper.Map<CreateCategoryCommand>(request);
-
-            var result = await mediator.Send(command);
-
             if (result.IsSuccess)
             {
-                if (result.Value == null)
-                    throw new RpcException(new Status(StatusCode.Internal, "Invalid state: result.Value == null"));
+                throw new RpcException(new Status(StatusCode.Internal, "Create category returned no result."));
+            }
 
-                return new GrpcCreateCategoryResponse
-                {
-                    CategoryId = result.Value.Id.ToString()
-                };
-            }
-            else
-            {
-                throw new RpcException(new Status(StatusCode.Internal, result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
-            }
+            throw CreateRpcException(result.Status, result.Errors);
         }
-        catch (Exception ex)
-        {
-            throw new RpcException(new Status(StatusCode.Internal, ex.Message));
-        }
+
+        return new GrpcCreateCategoryResponse { CategoryId = result.Value.Id.ToString() };
     }
 
     public override async Task<GrpcUpdateCategoryResponse> UpdateCategory(GrpcUpdateCategoryRequest request, ServerCallContext context)
     {
-        if (Guid.TryParse(request.CategoryId, out Guid categoryId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid CategoryId"));
-        if (Guid.TryParse(request.ParentId, out Guid parentId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid ParentId"));
+        var categoryId = ParseGuid(request.CategoryId, nameof(request.CategoryId));
+        var parentId = ParseOptionalGuid(request.ParentId, nameof(request.ParentId));
 
         var command = new UpdateCategoryCommand(
             categoryId,
@@ -59,16 +46,12 @@ internal partial class CatalogApi
             {
             };
         }
-        else
-        {
-            throw new RpcException(new Status(StatusCode.Internal, result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
-        }
+        throw CreateRpcException(result.Status, result.Errors);
     }
 
     public override async Task<GrpcFindCategoryByIdResponse> FindCategoryById(GrpcFindCategoryByIdRequest request, ServerCallContext context)
     {
-        if (Guid.TryParse(request.CategoryId, out Guid categoryId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid CategoryId"));
+        var categoryId = ParseGuid(request.CategoryId, nameof(request.CategoryId));
 
         var findResult = await categoryDtoReader.FindByIdAsync(categoryId);
 
@@ -84,8 +67,7 @@ internal partial class CatalogApi
 
     public async override Task<GrpcPublishCategoryResponse> PublishCategory(GrpcPublishCategoryRequest request, ServerCallContext context)
     {
-        if (Guid.TryParse(request.CategoryId, out Guid categoryId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid CategoryId"));
+        var categoryId = ParseGuid(request.CategoryId, nameof(request.CategoryId));
 
         var command = new PublishCategoryCommand()
         {
@@ -100,15 +82,11 @@ internal partial class CatalogApi
             {
             };
         }
-        else
-        {
-            throw new RpcException(new Status(StatusCode.Internal, result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
-        }
+        throw CreateRpcException(result.Status, result.Errors);
     }
     public async override Task<GrpcUnpublishCategoryResponse> UnpublishCategory(GrpcUnpublishCategoryRequest request, ServerCallContext context)
     {
-        if (Guid.TryParse(request.CategoryId, out Guid categoryId) == false)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid CategoryId"));
+        var categoryId = ParseGuid(request.CategoryId, nameof(request.CategoryId));
 
         var command = new UnpublishCategoryCommand()
         {
@@ -123,9 +101,6 @@ internal partial class CatalogApi
             {
             };
         }
-        else
-        {
-            throw new RpcException(new Status(StatusCode.Internal, result.Errors.Any() ? string.Join(',', result.Errors.Select(e => e.ErrorMessage)) : "Unknown error"));
-        }
+        throw CreateRpcException(result.Status, result.Errors);
     }
 }

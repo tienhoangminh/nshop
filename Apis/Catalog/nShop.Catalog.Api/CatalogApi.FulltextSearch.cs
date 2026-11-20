@@ -1,4 +1,5 @@
 ﻿using nShop.Catalog.Elasticsearch;
+using Elastic.Clients.Elasticsearch.Core.Search;
 using static nShop.Catalog.Api.GrpcFulltextSearchResponse.Types;
 
 namespace nShop.Catalog.Api;
@@ -14,6 +15,8 @@ internal partial class CatalogApi
         var limit = request.Paging.Limit;
         if (limit < 1)
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Limit must be greater than 0"));
+        if (offset > int.MaxValue || limit > int.MaxValue)
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Offset and limit must fit within the supported range"));
 
         // todo: use filters
 
@@ -28,9 +31,7 @@ internal partial class CatalogApi
         if (searchResponse.IsValidResponse)
         {
             var docs = searchResponse.Documents;
-            var response = new GrpcFulltextSearchResponse
-            {
-            };
+            var response = new GrpcFulltextSearchResponse();
 
             response.Products.AddRange(docs.Select(d => new GrpcFulltextSearchProduct
             {
@@ -38,9 +39,22 @@ internal partial class CatalogApi
                 Name = d.Name,
             }));
 
+            response.Pagination = new GrpcResponsePagination
+            {
+                Offset = offset,
+                PageLength = docs.Count
+            };
+            var exactTotal = searchResponse.HitsMetadata?.Total?.Match<long?>(
+                total => total is { Relation: TotalHitsRelation.Eq } ? total.Value : null,
+                _ => (long?)null);
+            if (exactTotal.HasValue)
+            {
+                response.Pagination.Total = exactTotal.Value;
+            }
+
             return response;
         }
 
-        return new GrpcFulltextSearchResponse();
+        throw new RpcException(new Status(StatusCode.Internal, "Elasticsearch search failed."));
     }
 }
