@@ -78,6 +78,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Catalog.SyncService.T
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Catalog.MongoDb.IntegrationTests", "Tests\nShop.Catalog.MongoDb.IntegrationTests\nShop.Catalog.MongoDb.IntegrationTests.csproj", "{1D2393AB-C564-4DC2-A520-A46855C23454}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Security.Abstractions", "nShop.Security.Abstractions\nShop.Security.Abstractions.csproj", "{0A431313-3AA5-4F15-BF3D-73CA0E70A905}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Security.Abstractions.Tests", "Tests\nShop.Security.Abstractions.Tests\nShop.Security.Abstractions.Tests.csproj", "{F7BE1A90-E5D9-4BA5-9D10-9A7D5FB235A5}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -208,6 +212,14 @@ Global
 		{1D2393AB-C564-4DC2-A520-A46855C23454}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1D2393AB-C564-4DC2-A520-A46855C23454}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1D2393AB-C564-4DC2-A520-A46855C23454}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0A431313-3AA5-4F15-BF3D-73CA0E70A905}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0A431313-3AA5-4F15-BF3D-73CA0E70A905}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0A431313-3AA5-4F15-BF3D-73CA0E70A905}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0A431313-3AA5-4F15-BF3D-73CA0E70A905}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F7BE1A90-E5D9-4BA5-9D10-9A7D5FB235A5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F7BE1A90-E5D9-4BA5-9D10-9A7D5FB235A5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F7BE1A90-E5D9-4BA5-9D10-9A7D5FB235A5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F7BE1A90-E5D9-4BA5-9D10-9A7D5FB235A5}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{DD864A69-21C2-409F-B962-A23C7AACD42F} = {5B552AE2-E03C-4A77-A502-FF0EF9E439D7}
@@ -236,5 +248,6 @@ Global
 		{2068AB3A-7DC3-4687-8C33-D24483BAAD7D} = {C3ABF23A-CE56-4AC7-AC09-240079B517B8}
 		{F94A57FB-A00E-4AD7-9876-6AABE8491568} = {B3FF89D0-5EF7-47A3-9B45-3CB30D0820C3}
 		{1D2393AB-C564-4DC2-A520-A46855C23454} = {B3FF89D0-5EF7-47A3-9B45-3CB30D0820C3}
+		{F7BE1A90-E5D9-4BA5-9D10-9A7D5FB235A5} = {B3FF89D0-5EF7-47A3-9B45-3CB30D0820C3}
 	EndGlobalSection
 EndGlobal
