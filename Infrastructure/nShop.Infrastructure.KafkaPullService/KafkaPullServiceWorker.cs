@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
 using Confluent.Kafka;
 using MediatR;
 using Microsoft.Extensions.Hosting;
@@ -220,7 +221,10 @@ public class KafkaPullServiceWorker(
             category.ToString(),
             exception.GetType().FullName ?? exception.GetType().Name,
             exception.Message,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            TryGetDeadLetterEventId(consumeResult.Message.Headers),
+            GetHeaderValue(consumeResult.Message.Headers, "x-stream-id"),
+            TryGetDeadLetterStreamRevision(consumeResult.Message.Headers));
         var deadLetter = new Message<string, string>
         {
             Key = consumeResult.Message.Key,
@@ -281,6 +285,7 @@ public class KafkaPullServiceWorker(
 
     private async Task ProcessMessageAsync(Message<string, string> message, CancellationToken cancellationToken)
     {
+        var metadata = ParseProjectionMetadata(message);
         var typeKey = GetHeaderValue(message.Headers, "event-type") ?? message.Key;
         if (string.IsNullOrWhiteSpace(typeKey))
         {
@@ -299,7 +304,40 @@ public class KafkaPullServiceWorker(
             throw new InvalidDataException($"Message for event type '{typeKey}' deserialized to null.");
         }
 
-        await mediator.Publish(new EventNotification(evt), cancellationToken);
+        await mediator.Publish(new EventNotification(evt, metadata), cancellationToken);
+    }
+
+    private static ProjectionEventMetadata ParseProjectionMetadata(Message<string, string> message)
+    {
+        var eventIdValue = GetHeaderValue(message.Headers, "x-event-id");
+        if (!Guid.TryParse(eventIdValue, out var eventId))
+        {
+            throw new InvalidDataException("Message metadata has missing or invalid x-event-id.");
+        }
+
+        var streamId = GetHeaderValue(message.Headers, "x-stream-id");
+        if (string.IsNullOrWhiteSpace(streamId))
+        {
+            throw new InvalidDataException("Message metadata has missing or invalid x-stream-id.");
+        }
+
+        if (!string.Equals(message.Key, streamId, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                $"Kafka message key '{message.Key}' does not match x-stream-id '{streamId}'.");
+        }
+
+        var streamRevisionValue = GetHeaderValue(message.Headers, "x-stream-revision");
+        if (!ulong.TryParse(
+                streamRevisionValue,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out var streamRevision))
+        {
+            throw new InvalidDataException("Message metadata has missing or invalid x-stream-revision.");
+        }
+
+        return new ProjectionEventMetadata(eventId, streamId, streamRevision);
     }
 
     private Type? GetEventType(string type)
@@ -328,6 +366,20 @@ public class KafkaPullServiceWorker(
             ? Encoding.UTF8.GetString(bytes)
             : null;
 
+    private static Guid? TryGetDeadLetterEventId(Headers? headers)
+    {
+        var value = GetHeaderValue(headers, "x-event-id");
+        return Guid.TryParse(value, out var eventId) ? eventId : null;
+    }
+
+    private static ulong? TryGetDeadLetterStreamRevision(Headers? headers)
+    {
+        var value = GetHeaderValue(headers, "x-stream-revision");
+        return ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var revision)
+            ? revision
+            : null;
+    }
+
     private sealed record DeadLetterEnvelope(
         string Topic,
         int Partition,
@@ -340,7 +392,10 @@ public class KafkaPullServiceWorker(
         string FailureCategory,
         string ExceptionType,
         string ErrorMessage,
-        DateTimeOffset FailedAtUtc);
+        DateTimeOffset FailedAtUtc,
+        Guid? EventId,
+        string? StreamId,
+        ulong? StreamRevision);
 
     private sealed record DeadLetterHeader(string Key, string? ValueBase64);
 }

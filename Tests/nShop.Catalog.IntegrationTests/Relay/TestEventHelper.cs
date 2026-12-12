@@ -6,12 +6,17 @@ namespace nShop.Catalog.IntegrationTests.Relay;
 
 public static class TestEventHelper
 {
-    public static ResolvedEvent CreateResolvedEvent(string streamId, Guid eventUuid, string eventType, byte[] data)
+    public static ResolvedEvent CreateResolvedEvent(
+        string streamId,
+        Guid eventUuid,
+        string eventType,
+        byte[] data,
+        ulong streamRevision = 0)
     {
         var record = new EventRecord(
             streamId,
             EventStore.Client.Uuid.FromGuid(eventUuid),
-            StreamPosition.Start,
+            new StreamPosition(streamRevision),
             Position.Start,
             new Dictionary<string, string>
             {

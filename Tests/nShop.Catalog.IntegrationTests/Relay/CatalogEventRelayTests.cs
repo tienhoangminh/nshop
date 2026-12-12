@@ -334,7 +334,7 @@ public class CatalogEventRelayTests
         };
 
         var eventBytes = JsonSerializer.SerializeToUtf8Bytes(domainEvent);
-        var resolvedEvent = TestEventHelper.CreateResolvedEvent(streamId, eventUuid, domainEvent.GetType().FullName!, eventBytes);
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(streamId, eventUuid, domainEvent.GetType().FullName!, eventBytes, 42);
 
         // Act
         await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
@@ -354,6 +354,10 @@ public class CatalogEventRelayTests
 
         Assert.True(message.Headers.TryGetLastBytes("event-type", out var typeBytes));
         Assert.Equal(typeof(ProductCreatedEvent).FullName, Encoding.UTF8.GetString(typeBytes));
+        Assert.True(message.Headers.TryGetLastBytes("x-stream-id", out var streamIdBytes));
+        Assert.Equal(streamId, Encoding.UTF8.GetString(streamIdBytes));
+        Assert.True(message.Headers.TryGetLastBytes("x-stream-revision", out var revisionBytes));
+        Assert.Equal("42", Encoding.UTF8.GetString(revisionBytes));
 
         // Value contains exact domain event payload
         var parsed = JsonSerializer.Deserialize<ProductCreatedEvent>(message.Value);

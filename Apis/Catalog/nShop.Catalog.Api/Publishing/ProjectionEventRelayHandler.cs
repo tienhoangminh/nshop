@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
 using Confluent.Kafka;
 using EventStore.Client;
 using Microsoft.Extensions.Logging;
@@ -38,6 +39,7 @@ public class ProjectionEventRelayHandler
         var streamId = resolvedEvent.Event.EventStreamId;
         var eventType = resolvedEvent.Event.EventType;
         var eventUuid = resolvedEvent.Event.EventId.ToGuid();
+        var streamRevision = resolvedEvent.Event.EventNumber.ToUInt64();
 
         // 1. Skip EventStoreDB internal system events
         if (streamId.StartsWith("$") || eventType.StartsWith("$"))
@@ -111,6 +113,8 @@ public class ProjectionEventRelayHandler
         var headers = new Headers
         {
             { "x-event-id", Encoding.UTF8.GetBytes(eventUuid.ToString()) },
+            { "x-stream-id", Encoding.UTF8.GetBytes(streamId) },
+            { "x-stream-revision", Encoding.UTF8.GetBytes(streamRevision.ToString(CultureInfo.InvariantCulture)) },
             { "event-type", Encoding.UTF8.GetBytes(clrType.FullName!) }
         };
 

@@ -8,6 +8,11 @@ public class ReadModelSyncNotificationHandler(
     {
         try
         {
+            if (notification.Metadata is null)
+            {
+                throw new InvalidDataException("Projection event metadata is missing.");
+            }
+
             if (notification.Event is ICatalogEvent catalogEvent)
             {
                 var readModelSync = readModelSyncFactory.GetSyncEventHandler();

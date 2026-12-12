@@ -16,6 +16,11 @@ public class ElasticsearchSyncNotificationHandler : INotificationHandler<EventNo
 
     public async Task Handle(EventNotification notification, CancellationToken cancellationToken)
     {
+        if (notification.Metadata is null)
+        {
+            throw new InvalidDataException("Projection event metadata is missing.");
+        }
+
         if (notification.Event is ProductCreatedEvent productCreatedEvent)
         {
             logger.LogInformation("Index product: {k}", productCreatedEvent.ProductId);

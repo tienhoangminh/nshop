@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
 using AutoMapper;
 using Confluent.Kafka;
 using Elastic.Clients.Elasticsearch;
@@ -137,7 +138,7 @@ public class KafkaPullServiceWorkerTests
     public async Task Retry_exhaustion_publishes_preserving_dlq_envelope_before_commit()
     {
         var original = CreateResult(Offset: 9);
-        original.Message.Headers.Add("x-event-id", Encoding.UTF8.GetBytes("evt-123"));
+        original.Message.Headers.Add("x-event-id", Encoding.UTF8.GetBytes(Guid.NewGuid().ToString()));
         original.Message.Headers.Add("trace", [0, 1, 255]);
         var consumer = FakeConsumer.Create(original);
         var attempts = 0;
@@ -185,6 +186,68 @@ public class KafkaPullServiceWorkerTests
         Assert.Contains(headers, header => header.GetProperty("key").GetString() == "x-event-id");
         Assert.Contains(headers, header => header.GetProperty("key").GetString() == "trace"
             && header.GetProperty("valueBase64").GetString() == Convert.ToBase64String([0, 1, 255]));
+    }
+
+    [Fact]
+    public async Task Consumer_reconstructs_and_dispatches_complete_projection_metadata()
+    {
+        var result = CreateResult(
+            Offset: 3,
+            eventType: typeof(ProductCreatedEvent),
+            value: JsonSerializer.Serialize(new ProductCreatedEvent()));
+        result.Message.Headers.Remove("x-stream-revision");
+        result.Message.Headers.Add("x-stream-revision", Encoding.UTF8.GetBytes(42UL.ToString(CultureInfo.InvariantCulture)));
+        ProjectionEventMetadata? received = null;
+        var consumer = FakeConsumer.Create(result);
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((notification, _) =>
+            {
+                received = ((EventNotification)notification).Metadata;
+                return Task.CompletedTask;
+            }),
+            consumer);
+
+        await worker.StartAsync(CancellationToken.None);
+        await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.NotNull(received);
+        Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), received.EventId);
+        Assert.Equal("test-key", received.StreamId);
+        Assert.Equal(42UL, received.StreamRevision);
+    }
+
+    [Theory]
+    [InlineData("x-event-id", "")]
+    [InlineData("x-stream-id", "")]
+    [InlineData("x-stream-revision", "not-a-ulong")]
+    [InlineData("x-stream-id", "different-stream")]
+    public async Task Malformed_projection_metadata_goes_directly_to_dlq(
+        string headerName,
+        string headerValue)
+    {
+        var result = CreateResult(
+            Offset: 7,
+            eventType: typeof(ProductCreatedEvent),
+            value: JsonSerializer.Serialize(new ProductCreatedEvent()));
+        result.Message.Headers.Remove(headerName);
+        if (!string.IsNullOrEmpty(headerValue))
+        {
+            result.Message.Headers.Add(headerName, Encoding.UTF8.GetBytes(headerValue));
+        }
+        var consumer = FakeConsumer.Create(result);
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) => Task.CompletedTask),
+            consumer,
+            producer: producer,
+            options: CreateOptions(maxAttempts: 4));
+
+        await worker.StartAsync(CancellationToken.None);
+        var committed = await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+        Assert.Equal(new Offset(8), committed.Offset);
+        Assert.Single(producer.Proxy.Messages);
     }
 
     [Theory]
@@ -611,7 +674,10 @@ public class KafkaPullServiceWorkerTests
             Value = value ?? """{"Value":"payload"}""",
             Headers = new Headers
             {
-                { "event-type", Encoding.UTF8.GetBytes(eventType.FullName!) }
+                { "event-type", Encoding.UTF8.GetBytes(eventType.FullName!) },
+                { "x-event-id", Encoding.UTF8.GetBytes(Guid.Parse("11111111-1111-1111-1111-111111111111").ToString()) },
+                { "x-stream-id", Encoding.UTF8.GetBytes("test-key") },
+                { "x-stream-revision", Encoding.UTF8.GetBytes(0UL.ToString(CultureInfo.InvariantCulture)) }
             }
         };
 
