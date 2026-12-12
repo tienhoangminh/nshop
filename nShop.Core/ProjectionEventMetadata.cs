@@ -1,4 +1,4 @@
-namespace nShop.Infrastructure.KafkaPullService;
+namespace nShop.Core;
 
 public sealed record ProjectionEventMetadata(
     Guid EventId,

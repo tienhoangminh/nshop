@@ -1,4 +1,5 @@
 using MediatR;
+using nShop.Core;
 
 namespace nShop.Infrastructure.KafkaPullService;
 

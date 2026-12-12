@@ -1,6 +1,7 @@
 using MongoDB.Driver.Linq;
 using nShop.Catalog.Client.Abstractions.Dtos;
 using nShop.Catalog.DomainEvents;
+using nShop.Core;
 
 namespace nShop.Catalog.SyncService.MongoDb;
 
@@ -25,9 +26,17 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         productCollection = db.GetCollection<ProductDto>(nameof(ProductDto));
     }
     
-    public Task HandleAsync(ICatalogEvent @event, CancellationToken cancellationToken = default)
+    public Task HandleAsync(
+        ICatalogEvent @event,
+        ProjectionEventMetadata metadata,
+        CancellationToken cancellationToken = default)
     {
-        logger.LogInformation("Handling Catalog event type {EventType}", @event.GetType().Name);
+        logger.LogInformation(
+            "Handling Catalog event type {EventType} with event {EventId}, stream {StreamId}, revision {StreamRevision}",
+            @event.GetType().Name,
+            metadata.EventId,
+            metadata.StreamId,
+            metadata.StreamRevision);
 
         return @event switch
         {

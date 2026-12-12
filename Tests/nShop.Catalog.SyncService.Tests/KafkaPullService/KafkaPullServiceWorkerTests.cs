@@ -20,8 +20,11 @@ using MongoDB.Driver.Core.Servers;
 using nShop.Catalog.DomainEvents;
 using nShop.Catalog.SyncService.Handlers;
 using nShop.Catalog.SyncService.MongoDb;
+using nShop.Catalog.SyncService.Abstractions;
 using nShop.Infrastructure.KafkaPullService;
 using nShop.Catalog.SyncService.Profiles;
+using nShop.Core;
+using nShop.Catalog.Client.Abstractions;
 using StackExchange.Redis;
 
 namespace nShop.Catalog.SyncService.Tests.KafkaPullService;
@@ -215,6 +218,51 @@ public class KafkaPullServiceWorkerTests
         Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), received.EventId);
         Assert.Equal("test-key", received.StreamId);
         Assert.Equal(42UL, received.StreamRevision);
+    }
+
+    [Fact]
+    public async Task Read_model_notification_passes_exact_event_and_metadata_to_mongo_handler()
+    {
+        var catalogEvent = new ProductCreatedEvent
+        {
+            ProductId = Guid.NewGuid(),
+            Name = "Metadata test"
+        };
+        var metadata = new ProjectionEventMetadata(
+            Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            "aggregate-stream",
+            0UL);
+        var handler = new CapturingReadModelSyncEventHandler();
+        var factory = new CapturingReadModelSyncFactory(handler);
+        var notificationHandler = new ReadModelSyncNotificationHandler(
+            factory,
+            NullLogger<ReadModelSyncNotificationHandler>.Instance);
+
+        await notificationHandler.Handle(
+            new EventNotification(catalogEvent, metadata),
+            CancellationToken.None);
+
+        Assert.Same(catalogEvent, handler.CatalogEvent);
+        Assert.Equal(metadata, handler.Metadata);
+        Assert.Equal(0UL, handler.Metadata!.StreamRevision);
+        Assert.Equal(1, factory.GetSyncEventHandlerCalls);
+    }
+
+    [Fact]
+    public async Task Read_model_notification_rejects_missing_metadata_before_mongo_dispatch()
+    {
+        var factory = new CapturingReadModelSyncFactory(
+            new CapturingReadModelSyncEventHandler());
+        var notificationHandler = new ReadModelSyncNotificationHandler(
+            factory,
+            NullLogger<ReadModelSyncNotificationHandler>.Instance);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            notificationHandler.Handle(
+                new EventNotification(new ProductCreatedEvent()),
+                CancellationToken.None));
+
+        Assert.Equal(0, factory.GetSyncEventHandlerCalls);
     }
 
     [Theory]
@@ -542,7 +590,13 @@ public class KafkaPullServiceWorkerTests
             eventType: typeof(ProductCreatedEvent),
             value: JsonSerializer.Serialize(evt)));
         var mediator = FakeMediatorProxy.Create((notification, cancellationToken) =>
-            handler.HandleAsync((ICatalogEvent)((EventNotification)notification).Event, cancellationToken));
+            handler.HandleAsync(
+                (ICatalogEvent)((EventNotification)notification).Event,
+                new ProjectionEventMetadata(
+                    Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                    "test-key",
+                    0UL),
+                cancellationToken));
         var producer = FakeProducer.Create();
         var worker = CreateWorker(mediator, consumer, producer: producer);
 
@@ -880,6 +934,37 @@ public class KafkaPullServiceWorkerTests
             state.FailNotification
                 ? Task.FromException(new InvalidOperationException("projection handler failed"))
                 : Task.CompletedTask;
+    }
+
+    private sealed class CapturingReadModelSyncEventHandler : IReadModelSyncEventHandler
+    {
+        public ICatalogEvent? CatalogEvent { get; private set; }
+        public ProjectionEventMetadata? Metadata { get; private set; }
+
+        public Task HandleAsync(
+            ICatalogEvent catalogEvent,
+            ProjectionEventMetadata metadata,
+            CancellationToken cancellationToken = default)
+        {
+            CatalogEvent = catalogEvent;
+            Metadata = metadata;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CapturingReadModelSyncFactory(
+        IReadModelSyncEventHandler eventHandler) : IReadModelSyncFactory
+    {
+        public int GetSyncEventHandlerCalls { get; private set; }
+
+        public IReadModelSyncEventHandler GetSyncEventHandler()
+        {
+            GetSyncEventHandlerCalls++;
+            return eventHandler;
+        }
+
+        public IReadModelSyncDataReader<T> GetReader<T>() where T : class, IDto =>
+            throw new NotSupportedException();
     }
 
     public class MongoClientProxy : DispatchProxy
