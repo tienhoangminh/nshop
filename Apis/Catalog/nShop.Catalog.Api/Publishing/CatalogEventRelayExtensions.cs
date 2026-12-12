@@ -10,14 +10,20 @@ public static class CatalogEventRelayExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<EventRelayOptions>(options =>
-        {
-            var section = configuration.GetSection(EventRelayOptions.SectionName);
-            if (section.Exists())
-            {
-                section.Bind(options);
-            }
-        });
+        services.AddOptions<EventRelayOptions>()
+            .Bind(configuration.GetSection(EventRelayOptions.SectionName))
+            .Validate(
+                options => EventRelayOptions.TryParseStartPosition(options.IntegrationStartFrom, out _),
+                $"'{EventRelayOptions.SectionName}:IntegrationStartFrom' is required and must be 'Start', 'End', or an unsigned commit:prepare position.")
+            .Validate(
+                options => EventRelayOptions.TryParseStartPosition(options.ProjectionStartFrom, out _),
+                $"'{EventRelayOptions.SectionName}:ProjectionStartFrom' is required and must be 'Start', 'End', or an unsigned commit:prepare position.")
+            .Validate(
+                options => !string.IsNullOrWhiteSpace(options.IntegrationGroupName) &&
+                           !string.IsNullOrWhiteSpace(options.ProjectionGroupName) &&
+                           !options.IntegrationGroupName.Equals(options.ProjectionGroupName, StringComparison.Ordinal),
+                $"'{EventRelayOptions.SectionName}' must configure two non-empty, distinct subscription group names.")
+            .ValidateOnStart();
 
         services.AddSingleton(sp =>
         {

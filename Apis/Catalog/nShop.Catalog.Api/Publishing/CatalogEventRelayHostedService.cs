@@ -54,6 +54,7 @@ public class CatalogEventRelayHostedService : BackgroundService
 
         var integrationWorker = new EventStorePersistentSubscriptionWorker(
             _options.IntegrationGroupName,
+            _options.IntegrationStartFrom,
             _client,
             integrationHandler.HandleEventAsync,
             _options,
@@ -62,6 +63,7 @@ public class CatalogEventRelayHostedService : BackgroundService
 
         var projectionWorker = new EventStorePersistentSubscriptionWorker(
             _options.ProjectionGroupName,
+            _options.ProjectionStartFrom,
             _client,
             projectionHandler.HandleEventAsync,
             _options,

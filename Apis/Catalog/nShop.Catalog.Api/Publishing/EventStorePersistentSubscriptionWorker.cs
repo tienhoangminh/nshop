@@ -7,6 +7,7 @@ namespace nShop.Catalog.Api.Publishing;
 public class EventStorePersistentSubscriptionWorker
 {
     private readonly string _groupName;
+    private readonly string? _startFrom;
     private readonly EventStorePersistentSubscriptionsClient _client;
     private readonly Func<PersistentSubscription, ResolvedEvent, CancellationToken, Task> _eventHandler;
     private readonly EventRelayOptions _options;
@@ -14,12 +15,14 @@ public class EventStorePersistentSubscriptionWorker
 
     public EventStorePersistentSubscriptionWorker(
         string groupName,
+        string? startFrom,
         EventStorePersistentSubscriptionsClient client,
         Func<PersistentSubscription, ResolvedEvent, CancellationToken, Task> eventHandler,
         EventRelayOptions options,
         ILogger logger)
     {
         _groupName = groupName ?? throw new ArgumentNullException(nameof(groupName));
+        _startFrom = startFrom;
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _eventHandler = eventHandler ?? throw new ArgumentNullException(nameof(eventHandler));
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -95,7 +98,7 @@ public class EventStorePersistentSubscriptionWorker
 
     public async Task EnsureSubscriptionGroupAsync(CancellationToken cancellationToken = default)
     {
-        var startPosition = ParseStartPosition(_options.StartFrom);
+        var startPosition = ParseStartPosition(_startFrom);
 
         var settings = new PersistentSubscriptionSettings(
             resolveLinkTos: false,
@@ -116,37 +119,98 @@ public class EventStorePersistentSubscriptionWorker
         try
         {
             await _client.CreateToAllAsync(_groupName, settings, cancellationToken: cancellationToken);
-            _logger.LogInformation("Created EventStoreDB persistent subscription group {GroupName} to $all starting from {StartFrom}", _groupName, _options.StartFrom);
+            _logger.LogInformation("Created EventStoreDB persistent subscription group {GroupName} to $all starting from {StartFrom}", _groupName, _startFrom);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists ||
                                       ex.Status.Detail.Contains("already exists", StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogDebug("EventStoreDB persistent subscription group {GroupName} already exists", _groupName);
+            await LogExistingSubscriptionSettingsAsync(settings, cancellationToken);
         }
         catch (Exception ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogDebug("EventStoreDB persistent subscription group {GroupName} already exists", _groupName);
+            await LogExistingSubscriptionSettingsAsync(settings, cancellationToken);
         }
+    }
+
+    private async Task LogExistingSubscriptionSettingsAsync(
+        PersistentSubscriptionSettings expectedSettings,
+        CancellationToken cancellationToken)
+    {
+        PersistentSubscriptionInfo info;
+        try
+        {
+            info = await _client.GetInfoToAllAsync(_groupName, cancellationToken: cancellationToken);
+        }
+        catch (NotSupportedException ex)
+        {
+            _logger.LogWarning(ex,
+                "Persistent subscription group {GroupName} already exists. This EventStoreDB server does not expose subscription settings, so configuration drift could not be checked. The existing checkpoint and settings are being reused.",
+                _groupName);
+            return;
+        }
+
+        if (info.Settings is null)
+        {
+            _logger.LogWarning(
+                "Persistent subscription group {GroupName} already exists, but its settings are unavailable. The existing checkpoint is being reused without changing settings.",
+                _groupName);
+            return;
+        }
+
+        var differences = GetSettingDifferences(expectedSettings, info.Settings);
+        var startPositionUnverifiable = expectedSettings.StartFrom is not null && info.Settings.StartFrom is null;
+        if (differences.Count == 0 && !startPositionUnverifiable)
+        {
+            _logger.LogInformation(
+                "Persistent subscription group {GroupName} already exists with matching settings. Reusing its checkpoint at {Checkpoint}.",
+                _groupName, info.Stats.LastCheckpointedEventPosition);
+            return;
+        }
+
+        if (differences.Count == 0)
+        {
+            _logger.LogWarning(
+                "Persistent subscription group {GroupName} already exists. The server did not report its initial start position, so that setting could not be checked. All reported settings match; checkpoint at {Checkpoint} is preserved.",
+                _groupName, info.Stats.LastCheckpointedEventPosition);
+            return;
+        }
+
+        _logger.LogWarning(
+            "Persistent subscription group {GroupName} already exists with configuration drift in {Differences}. Start position could not be verified: {StartPositionUnverifiable}. Existing settings and checkpoint at {Checkpoint} are preserved; no reset or update was performed.",
+            _groupName, string.Join(", ", differences), startPositionUnverifiable, info.Stats.LastCheckpointedEventPosition);
+    }
+
+    private static List<string> GetSettingDifferences(
+        PersistentSubscriptionSettings expected,
+        PersistentSubscriptionSettings actual)
+    {
+        var differences = new List<string>();
+
+        if (actual.StartFrom is not null && !Equals(expected.StartFrom, actual.StartFrom)) differences.Add(nameof(expected.StartFrom));
+        if (expected.ResolveLinkTos != actual.ResolveLinkTos) differences.Add(nameof(expected.ResolveLinkTos));
+        if (expected.ExtraStatistics != actual.ExtraStatistics) differences.Add(nameof(expected.ExtraStatistics));
+        if (expected.MessageTimeout != actual.MessageTimeout) differences.Add(nameof(expected.MessageTimeout));
+        if (expected.MaxRetryCount != actual.MaxRetryCount) differences.Add(nameof(expected.MaxRetryCount));
+        if (expected.LiveBufferSize != actual.LiveBufferSize) differences.Add(nameof(expected.LiveBufferSize));
+        if (expected.ReadBatchSize != actual.ReadBatchSize) differences.Add(nameof(expected.ReadBatchSize));
+        if (expected.HistoryBufferSize != actual.HistoryBufferSize) differences.Add(nameof(expected.HistoryBufferSize));
+        if (expected.CheckPointAfter != actual.CheckPointAfter) differences.Add(nameof(expected.CheckPointAfter));
+        if (expected.CheckPointLowerBound != actual.CheckPointLowerBound) differences.Add(nameof(expected.CheckPointLowerBound));
+        if (expected.CheckPointUpperBound != actual.CheckPointUpperBound) differences.Add(nameof(expected.CheckPointUpperBound));
+        if (expected.MaxSubscriberCount != actual.MaxSubscriberCount) differences.Add(nameof(expected.MaxSubscriberCount));
+        if (expected.ConsumerStrategyName != actual.ConsumerStrategyName) differences.Add(nameof(expected.ConsumerStrategyName));
+
+        return differences;
     }
 
     private static IPosition ParseStartPosition(string? startFrom)
     {
-        if (string.IsNullOrWhiteSpace(startFrom) || startFrom.Equals("Start", StringComparison.OrdinalIgnoreCase))
+        if (EventRelayOptions.TryParseStartPosition(startFrom, out var position) && position is not null)
         {
-            return Position.Start;
+            return position;
         }
 
-        if (startFrom.Equals("End", StringComparison.OrdinalIgnoreCase))
-        {
-            return Position.End;
-        }
-
-        var parts = startFrom.Split(':');
-        if (parts.Length == 2 && ulong.TryParse(parts[0], out var commit) && ulong.TryParse(parts[1], out var prepare))
-        {
-            return new Position(commit, prepare);
-        }
-
-        return Position.Start;
+        throw new InvalidOperationException(
+            $"Invalid or missing EventStoreDB persistent subscription start position '{startFrom}'. Use 'Start', 'End', or an unsigned commit:prepare position.");
     }
 }

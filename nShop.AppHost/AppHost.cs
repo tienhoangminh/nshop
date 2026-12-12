@@ -26,7 +26,11 @@ var catalogApi =  builder.AddProject<Projects.nShop_Catalog_Api>("catalog-api")
     .WithReference(kafka)
     .WithReference(mongoDb)
     .WithReference(elasticsearch)
-    .WithReference(eventStore);
+    .WithReference(eventStore)
+    .WithEnvironment("Catalog:EventRelay:IntegrationStartFrom",
+        builder.Configuration["Catalog:EventRelay:IntegrationStartFrom"] ?? "Start")
+    .WithEnvironment("Catalog:EventRelay:ProjectionStartFrom",
+        builder.Configuration["Catalog:EventRelay:ProjectionStartFrom"] ?? "Start");
 
 var inventoryApi = builder.AddProject<Projects.nShop_Inventory_Api>("inventory-api")
     .WithReference(inventoryDb)

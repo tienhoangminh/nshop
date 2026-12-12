@@ -37,37 +37,36 @@ public class PersistentSubscriptionRelayIntegrationTests
         await using var client = new EventStoreClient(clientSettings);
         await using var persistentClient = new EventStorePersistentSubscriptionsClient(clientSettings);
 
-        var producer = new CapturingKafkaProducer();
+        var integrationProducer = new CapturingKafkaProducer();
+        var projectionProducer = new CapturingKafkaProducer();
         var options = new EventRelayOptions
         {
             IntegrationGroupName = $"integration-test-{Guid.NewGuid():N}",
             ProjectionGroupName = $"projection-test-{Guid.NewGuid():N}",
-            StartFrom = "Start",
+            IntegrationStartFrom = "Start",
+            ProjectionStartFrom = "End",
             BufferSize = 10,
-            MessageTimeoutSeconds = 10
+            MessageTimeoutSeconds = 10,
+            MaxRetryCount = 10,
+            CheckPointAfterSeconds = 1,
+            CheckPointLowerBound = 1,
+            CheckPointUpperBound = 1
         };
 
         var integrationHandler = new IntegrationEventRelayHandler(
-            producer,
+            integrationProducer,
             _mapper,
             DefaultEventTypeNameMapper.Instance,
             "catalog",
             NullLogger<IntegrationEventRelayHandler>.Instance
         );
-
-        var worker = new EventStorePersistentSubscriptionWorker(
-            options.IntegrationGroupName,
-            persistentClient,
-            integrationHandler.HandleEventAsync,
-            options,
-            NullLogger<EventStorePersistentSubscriptionWorker>.Instance
+        var projectionHandler = new ProjectionEventRelayHandler(
+            projectionProducer,
+            DefaultEventTypeNameMapper.Instance,
+            "catalog-projection",
+            NullLogger<ProjectionEventRelayHandler>.Instance
         );
 
-        // Act 1: Ensure subscription group can be created idempotently
-        await worker.EnsureSubscriptionGroupAsync();
-        await worker.EnsureSubscriptionGroupAsync(); // Second call must succeed without throwing
-
-        // Act 2: Append a domain event to KurrentDB
         var streamId = Guid.NewGuid().ToString();
         var domainEvent = new ProductCreatedEvent
         {
@@ -80,45 +79,118 @@ public class PersistentSubscriptionRelayIntegrationTests
             Slug = "ergonomic-chair",
             Timestamp = DateTime.UtcNow
         };
-
+        var eventUuid = Uuid.NewUuid();
         var eventData = new EventData(
-            Uuid.NewUuid(),
+            eventUuid,
             domainEvent.GetType().FullName!,
             JsonSerializer.SerializeToUtf8Bytes(domainEvent)
         );
-
         await client.AppendToStreamAsync(streamId, StreamState.NoStream, new[] { eventData });
 
-        // Act 3: Start the worker in background with cancellation after processing
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var workerTask = Task.Run(async () =>
+        var worker = new EventStorePersistentSubscriptionWorker(
+            options.IntegrationGroupName,
+            options.IntegrationStartFrom,
+            persistentClient,
+            integrationHandler.HandleEventAsync,
+            options,
+            NullLogger<EventStorePersistentSubscriptionWorker>.Instance
+        );
+
+        // Act 1: Ensure subscription group can be created idempotently
+        await worker.EnsureSubscriptionGroupAsync();
+        await worker.EnsureSubscriptionGroupAsync(); // Second call must succeed without throwing
+        var projectionWorker = new EventStorePersistentSubscriptionWorker(
+            options.ProjectionGroupName,
+            options.ProjectionStartFrom,
+            persistentClient,
+            projectionHandler.HandleEventAsync,
+            options,
+            NullLogger<EventStorePersistentSubscriptionWorker>.Instance
+        );
+        await projectionWorker.EnsureSubscriptionGroupAsync();
+
+        var integrationInfo = await persistentClient.GetInfoToAllAsync(options.IntegrationGroupName);
+        var projectionInfo = await persistentClient.GetInfoToAllAsync(options.ProjectionGroupName);
+        Assert.Equal(options.MaxRetryCount, integrationInfo.Settings?.MaxRetryCount);
+        Assert.Equal(options.MaxRetryCount, projectionInfo.Settings?.MaxRetryCount);
+
+        // The pre-existing event is replayed by Start and excluded by End.
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
         {
-            try
+            var workerTask = Task.Run(async () =>
             {
                 await worker.RunAsync(cts.Token);
-            }
-            catch (OperationCanceledException)
+            });
+            var projectionWorkerTask = Task.Run(async () =>
             {
-            }
-        });
+                await projectionWorker.RunAsync(cts.Token);
+            });
 
-        // Wait until the message is relayed to the capturing Kafka producer
-        var timeout = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < timeout && producer.ProducedMessages.Count == 0)
-        {
-            await Task.Delay(100);
+            var timeout = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < timeout && integrationProducer.ProducedMessages.Count == 0)
+            {
+                await Task.Delay(100);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            cts.Cancel();
+            await Task.WhenAll(workerTask, projectionWorkerTask);
+
+            Assert.Empty(projectionProducer.ProducedMessages);
         }
 
-        cts.Cancel();
-        await workerTask;
-
-        // Assert: Kafka message received with correct key and headers
-        var relayed = Assert.Single(producer.ProducedMessages);
+        // The Start group relayed history, while the End group skipped it.
+        var relayed = Assert.Single(integrationProducer.ProducedMessages);
         Assert.Equal(streamId, relayed.Key);
-        Assert.Equal("catalog", producer.LastTopic);
+        Assert.Equal("catalog", integrationProducer.LastTopic);
 
         var payload = JsonSerializer.Deserialize<ProductCreatedIntegrationEvent>(relayed.Value);
         Assert.NotNull(payload);
         Assert.Equal(domainEvent.Name, payload.Name);
+        Assert.Equal(eventUuid, Uuid.FromGuid(
+            JsonDocument.Parse(relayed.Value).RootElement.GetProperty("EventId").GetGuid()));
+
+        var infoBeforeReuse = await persistentClient.GetInfoToAllAsync(options.IntegrationGroupName);
+        Assert.Equal(options.MaxRetryCount, infoBeforeReuse.Settings?.MaxRetryCount);
+
+        var changedOptions = new EventRelayOptions
+        {
+            IntegrationGroupName = options.IntegrationGroupName,
+            ProjectionGroupName = options.ProjectionGroupName,
+            IntegrationStartFrom = "End",
+            ProjectionStartFrom = options.ProjectionStartFrom,
+            BufferSize = options.BufferSize,
+            MessageTimeoutSeconds = options.MessageTimeoutSeconds,
+            MaxRetryCount = 20,
+            CheckPointAfterSeconds = options.CheckPointAfterSeconds,
+            CheckPointLowerBound = options.CheckPointLowerBound,
+            CheckPointUpperBound = options.CheckPointUpperBound
+        };
+        var workerWithDrift = new EventStorePersistentSubscriptionWorker(
+            changedOptions.IntegrationGroupName,
+            changedOptions.IntegrationStartFrom,
+            persistentClient,
+            integrationHandler.HandleEventAsync,
+            changedOptions,
+            NullLogger<EventStorePersistentSubscriptionWorker>.Instance
+        );
+
+        await workerWithDrift.EnsureSubscriptionGroupAsync();
+
+        var infoAfterReuse = await persistentClient.GetInfoToAllAsync(options.IntegrationGroupName);
+        Assert.Equal(options.MaxRetryCount, infoAfterReuse.Settings?.MaxRetryCount);
+        Assert.Equal(
+            infoBeforeReuse.Stats.LastCheckpointedEventPosition,
+            infoAfterReuse.Stats.LastCheckpointedEventPosition);
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+        {
+            var restartedWorkerTask = workerWithDrift.RunAsync(cts.Token);
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            cts.Cancel();
+            await restartedWorkerTask;
+        }
+
+        Assert.Single(integrationProducer.ProducedMessages);
     }
 }
