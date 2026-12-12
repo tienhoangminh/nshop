@@ -65,3 +65,17 @@ has no reliable ownership marker and cannot be distinguished from an unrelated
 convention. Introducing a separate ownership marker would require a compatible
 write/read transition for existing EventStoreDB history; do not assume legacy
 events have such metadata.
+
+## Kafka producer durability
+
+The Catalog producer enables idempotence and `acks=all`; `ProduceAsync` must
+complete successfully before the EventStoreDB event is ACKed. Idempotence
+prevents duplicates from Kafka producer retries within a producer session, but
+it does not deduplicate a second relay attempt after an EventStoreDB redelivery
+or process restart. Delivery remains at-least-once, not exactly-once.
+
+`acks=all` waits for the current in-sync replica set. It does not by itself
+guarantee replicated durability: production broker/topic configuration must
+provide an appropriate replication factor and `min.insync.replicas`. The local
+Aspire broker is for development and does not demonstrate multi-replica
+durability. Verify the deployed broker and topic settings independently.

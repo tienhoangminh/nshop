@@ -1,4 +1,5 @@
 using Aspire.Elastic.Clients.Elasticsearch;
+using Confluent.Kafka;
 using nShop.Catalog.Api.Publishing;
 using nShop.Catalog.Elasticsearch;
 using nShop.Catalog.ProjectionBus.Kafka;
@@ -31,7 +32,11 @@ public static class RegisterServicesExtensions
 
     private static void RegisterEventBus(this WebApplicationBuilder builder)
     {
-        builder.AddKafkaProducer<string, string>(ServiceConnectionNames.EventBus);
+        builder.AddKafkaProducer<string, string>(ServiceConnectionNames.EventBus, settings =>
+        {
+            settings.Config.Acks = Acks.All;
+            settings.Config.EnableIdempotence = true;
+        });
         builder.Services.AddKafkaEventBus(ServiceConnectionNames.CatalogEventBusTopic);
         builder.Services.AddKafkaProjectionBus(ServiceConnectionNames.CatalogProjectionBus);
         builder.Services.AddCatalogEventRelays(builder.Configuration);
