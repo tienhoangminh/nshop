@@ -25,29 +25,29 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         productCollection = db.GetCollection<ProductDto>(nameof(ProductDto));
     }
     
-    public Task HandleAsync(ICatalogEvent @event)
+    public Task HandleAsync(ICatalogEvent @event, CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Handling event {@event}", @event);
 
         return @event switch
         {
-            CategoryCreatedEvent categoryCreatedEvent => CreateCategoryAsync(categoryCreatedEvent),
-            CategoryPublishedEvent categoryPublishedEvent => PublishCategoryAsync(categoryPublishedEvent),
-            CategoryUnpublishedEvent categoryUnpublishedEvent => UnpublishCategoryAsync(categoryUnpublishedEvent),
-            CategoryUpdatedEvent categoryUpdatedEvent => UpdateCategoryAsync(categoryUpdatedEvent),
-            ProductUpdatedEvent productUpdatedEvent => UpdateProductAsync(productUpdatedEvent),
-            ProductCreatedEvent productCreatedEvent => CreateProductAsync(productCreatedEvent),
-            ProductPublishedEvent productPublishedEvent => PublishProductAsync(productPublishedEvent),
-            ProductUnpublishedEvent productUnpublishedEvent => UnpublishProductAsync(productUnpublishedEvent),
-            VariationDimensionAddedEvent variationDimensionAddedEvent => AddVariationDimensionAsync(variationDimensionAddedEvent),
-            VariantCreatedEvent variantCreatedEvent => CreateVariant(variantCreatedEvent),
-            VariantUpdatedEvent variantUpdatedEvent => UpdateVariant(variantUpdatedEvent),
-            VariantPriceChangedEvent variantPriceChangedEvent => ChangeVariantPrice(variantPriceChangedEvent),
+            CategoryCreatedEvent categoryCreatedEvent => CreateCategoryAsync(categoryCreatedEvent, cancellationToken),
+            CategoryPublishedEvent categoryPublishedEvent => PublishCategoryAsync(categoryPublishedEvent, cancellationToken),
+            CategoryUnpublishedEvent categoryUnpublishedEvent => UnpublishCategoryAsync(categoryUnpublishedEvent, cancellationToken),
+            CategoryUpdatedEvent categoryUpdatedEvent => UpdateCategoryAsync(categoryUpdatedEvent, cancellationToken),
+            ProductUpdatedEvent productUpdatedEvent => UpdateProductAsync(productUpdatedEvent, cancellationToken),
+            ProductCreatedEvent productCreatedEvent => CreateProductAsync(productCreatedEvent, cancellationToken),
+            ProductPublishedEvent productPublishedEvent => PublishProductAsync(productPublishedEvent, cancellationToken),
+            ProductUnpublishedEvent productUnpublishedEvent => UnpublishProductAsync(productUnpublishedEvent, cancellationToken),
+            VariationDimensionAddedEvent variationDimensionAddedEvent => AddVariationDimensionAsync(variationDimensionAddedEvent, cancellationToken),
+            VariantCreatedEvent variantCreatedEvent => CreateVariant(variantCreatedEvent, cancellationToken),
+            VariantUpdatedEvent variantUpdatedEvent => UpdateVariant(variantUpdatedEvent, cancellationToken),
+            VariantPriceChangedEvent variantPriceChangedEvent => ChangeVariantPrice(variantPriceChangedEvent, cancellationToken),
             _ => throw new InvalidOperationException($"Unhandled event: {@event}"),
         };
     }
     
-    private async Task UnpublishCategoryAsync(CategoryUnpublishedEvent evt)
+    private async Task UnpublishCategoryAsync(CategoryUnpublishedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -55,15 +55,17 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
 
             await categoryCollection.UpdateOneAsync(p => p.Id == evt.CategoryId, 
                 Builders<CategoryDto>.Update
-                    .Set(p => p.State, Client.Abstractions.Dtos.CategoryStates.Unpublished));
+                    .Set(p => p.State, Client.Abstractions.Dtos.CategoryStates.Unpublished),
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while unpublishing category");
+            throw;
         }
     }
     
-    private async Task PublishCategoryAsync(CategoryPublishedEvent evt)
+    private async Task PublishCategoryAsync(CategoryPublishedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -71,15 +73,17 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
 
             await categoryCollection.UpdateOneAsync(p => p.Id == evt.CategoryId, 
                 Builders<CategoryDto>.Update
-                    .Set(p => p.State, Client.Abstractions.Dtos.CategoryStates.Published));
+                    .Set(p => p.State, Client.Abstractions.Dtos.CategoryStates.Published),
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while publishing category");
+            throw;
         }
     }
     
-    private async Task UpdateCategoryAsync(CategoryUpdatedEvent evt)
+    private async Task UpdateCategoryAsync(CategoryUpdatedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -89,31 +93,34 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
                     .Set(p => p.Name, evt.Name)
                     .Set(p => p.Slug, evt.Slug)
                     .Set(p => p.ParentId, evt.ParentId)
-                    .Set(p => p.UpdatedAt, evt.Timestamp)
+                    .Set(p => p.UpdatedAt, evt.Timestamp),
+                cancellationToken: cancellationToken
             );
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while updating category");
+            throw;
         }
     }
     
-    private async Task CreateCategoryAsync(CategoryCreatedEvent evt)
+    private async Task CreateCategoryAsync(CategoryCreatedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
             var category = mapper.Map<CategoryDto>(evt);
 
             logger.LogInformation("Create category: {id}", category.Id);
-            await categoryCollection.InsertOneAsync(category);
+            await categoryCollection.InsertOneAsync(category, cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while creating category");
+            throw;
         }
     }
     
-    private async Task UpdateVariant(VariantUpdatedEvent evt)
+    private async Task UpdateVariant(VariantUpdatedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -126,7 +133,7 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
                 .Set(x => x.Variants.FirstMatchingElement().Name, evt.Name)
                 .Set(x => x.Variants.FirstMatchingElement().Sku, evt.Sku);
 
-            var result = await productCollection.UpdateOneAsync(filter, update);
+            var result = await productCollection.UpdateOneAsync(filter, update, cancellationToken: cancellationToken);
 
             if (result.MatchedCount == 0)
             {
@@ -141,10 +148,11 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while updating variant price");
+            throw;
         }
     }
     
-    private async Task ChangeVariantPrice(VariantPriceChangedEvent evt)
+    private async Task ChangeVariantPrice(VariantPriceChangedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -157,7 +165,7 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
                 .Set(x => x.Variants.FirstMatchingElement().Price, evt.Price)
                 .Set(x => x.Variants.FirstMatchingElement().DiscountPrice, evt.DiscountPrice);
             
-            var result = await productCollection.UpdateOneAsync(filter, update);
+            var result = await productCollection.UpdateOneAsync(filter, update, cancellationToken: cancellationToken);
 
             if (result.MatchedCount == 0)
             {
@@ -172,10 +180,11 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while updating variant price");
+            throw;
         }
     }
     
-    private async Task CreateVariant(VariantCreatedEvent evt)
+    private async Task CreateVariant(VariantCreatedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -186,7 +195,8 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
 
             var result = await productCollection.UpdateOneAsync(p => p.Id == evt.ProductId, 
                 Builders<ProductDto>.Update
-                    .AddToSet(p => p.Variants, mapper.Map<ProductVariantDto>(evt)));
+                    .AddToSet(p => p.Variants, mapper.Map<ProductVariantDto>(evt)),
+                cancellationToken: cancellationToken);
 
             if (result.MatchedCount == 0)
             {
@@ -201,10 +211,11 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while adding Variants");
+            throw;
         }
     }
     
-    private async Task AddVariationDimensionAsync(VariationDimensionAddedEvent evt)
+    private async Task AddVariationDimensionAsync(VariationDimensionAddedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -214,7 +225,8 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
             //product.VariationDimensions.Add(mapper.Map<VariationDimensionDto>(evt));
 
             var result = await productCollection.UpdateOneAsync(p => p.Id == evt.ProductId, 
-                Builders<ProductDto>.Update.AddToSet(p => p.VariationDimensions, mapper.Map<VariationDimensionDto>(evt))
+                Builders<ProductDto>.Update.AddToSet(p => p.VariationDimensions, mapper.Map<VariationDimensionDto>(evt)),
+                cancellationToken: cancellationToken
             );
 
             if (result.MatchedCount == 0)
@@ -230,10 +242,11 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while adding VariationDimension");
+            throw;
         }
     }
     
-    private async Task PublishProductAsync(ProductPublishedEvent evt)
+    private async Task PublishProductAsync(ProductPublishedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -241,15 +254,17 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
 
             await productCollection.UpdateOneAsync(p => p.Id == evt.ProductId, 
                 Builders<ProductDto>.Update
-                    .Set(p => p.State, Client.Abstractions.Dtos.ProductStates.Published));
+                    .Set(p => p.State, Client.Abstractions.Dtos.ProductStates.Published),
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while publishing product");
+            throw;
         }
     }
     
-    private async Task UnpublishProductAsync(ProductUnpublishedEvent evt)
+    private async Task UnpublishProductAsync(ProductUnpublishedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -257,29 +272,32 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
 
             await productCollection.UpdateOneAsync(p => p.Id == evt.ProductId, 
                 Builders<ProductDto>.Update
-                    .Set(p => p.State, Client.Abstractions.Dtos.ProductStates.Unpublished));
+                    .Set(p => p.State, Client.Abstractions.Dtos.ProductStates.Unpublished),
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while unpublishing product");
+            throw;
         }
     }
     
-    private async Task CreateProductAsync(ProductCreatedEvent evt)
+    private async Task CreateProductAsync(ProductCreatedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
             var product = mapper.Map<ProductDto>(evt);
 
             logger.LogInformation("Create product: {id}", product.Id);
-            await productCollection.InsertOneAsync(product);
+            await productCollection.InsertOneAsync(product, cancellationToken: cancellationToken);
         }
         catch (Exception ex) {
             logger.LogError(ex, "Error while creating product");
+            throw;
         }
     }
     
-    private async Task UpdateProductAsync(ProductUpdatedEvent evt)
+    private async Task UpdateProductAsync(ProductUpdatedEvent evt, CancellationToken cancellationToken)
     {
         try
         {
@@ -293,12 +311,14 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
                     .Set(p => p.Tags, evt.Tags)
                     .Set(p => p.Images, evt.Images)
                     .Set(p => p.Groups, evt.Groups)
-                    .Set(p => p.UpdatedAt, evt.Timestamp)
+                    .Set(p => p.UpdatedAt, evt.Timestamp),
+                cancellationToken: cancellationToken
             );
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error while update product");
+            throw;
         }
     }
 }

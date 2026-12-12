@@ -11,7 +11,7 @@ public class ReadModelSyncNotificationHandler(
             if (notification.Event is ICatalogEvent catalogEvent)
             {
                 var readModelSync = readModelSyncFactory.GetSyncEventHandler();
-                return readModelSync.HandleAsync(catalogEvent);
+                return readModelSync.HandleAsync(catalogEvent, cancellationToken);
             }
 
             logger.LogWarning("Unsupported event type: {eventType}", notification.Event.GetType().Name);
