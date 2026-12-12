@@ -8,6 +8,14 @@ builder.Services.UseKafkaPullServiceWorker(options =>
     options.BootstrapServers = builder.Configuration.GetConnectionString(ServiceConnectionNames.EventBus) ?? throw new ArgumentNullException(ServiceConnectionNames.EventBus);
     options.GroupId = builder.Configuration["Kafka:GroupId"] ?? throw new ArgumentNullException("Kafka:GroupId");
     options.Topic = builder.Configuration["Kafka:Topic"] ?? throw new ArgumentNullException("Kafka:Topic");
+    options.DlqTopic = builder.Configuration["Kafka:DlqTopic"] ?? throw new ArgumentNullException("Kafka:DlqTopic");
+    options.MaxProcessingAttempts = builder.Configuration.GetValue<int?>("Kafka:Retry:MaxProcessingAttempts") ?? 3;
+    options.RetryInitialBackoffMilliseconds = builder.Configuration.GetValue<int?>("Kafka:Retry:InitialBackoffMilliseconds") ?? 250;
+    options.RetryMaxBackoffMilliseconds = builder.Configuration.GetValue<int?>("Kafka:Retry:MaxBackoffMilliseconds") ?? 5000;
+    options.ClassifyException = CatalogProjectionFailureClassifier.Classify;
+    options.IsSupportedEventType = type =>
+        typeof(ICatalogEvent).IsAssignableFrom(type)
+        || typeof(nShop.Core.IntegrationEvent.IIntegrationEvent).IsAssignableFrom(type);
     options.LoadEventType = (t) =>
     {
         return typeof(SystemStartedIntegrationEvent).Assembly.GetType(t);

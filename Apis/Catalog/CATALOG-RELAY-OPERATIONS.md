@@ -79,3 +79,33 @@ guarantee replicated durability: production broker/topic configuration must
 provide an appropriate replication factor and `min.insync.replicas`. The local
 Aspire broker is for development and does not demonstrate multi-replica
 durability. Verify the deployed broker and topic settings independently.
+
+## Projection consumer retries and dead letters
+
+The Catalog SyncService consumes `Kafka:Topic` sequentially with automatic
+offset commit and offset storage disabled. `Kafka:Retry:MaxProcessingAttempts`
+is the total number of projection attempts, including the first; retry delays
+start at `InitialBackoffMilliseconds`, double after each failure, and are
+capped at `MaxBackoffMilliseconds`. Values are validated at startup and the
+attempt limit is at most 100. Unsupported event types and malformed payloads
+are sent directly to `Kafka:DlqTopic`; known temporary MongoDB, Elasticsearch
+transport, and Redis connection/timeout failures are retried. Other projection
+errors are classified as unclassified, receive the same bounded retry budget,
+and then go to the DLQ.
+
+The consumer commits the source offset only after all projection handlers
+succeed or Kafka confirms delivery of the DLQ envelope. The envelope contains
+the source topic, partition, offset, key, value, original headers (base64
+values), consumer group, attempts, failure category, exception details, and
+failure timestamp. DLQ production uses `acks=all` and idempotence, but delivery
+is still at-least-once: if DLQ delivery succeeds and committing the source
+offset fails, a replay can publish a duplicate DLQ record. Projection handlers
+can also have partial side effects before a later handler fails; replay may
+execute successful projections again.
+
+Processing and retry are synchronous on the consumer thread. A long-running
+projection can delay group heartbeats/rebalancing; Kafka may revoke a partition
+while work is in flight. The worker does not make concurrent consumer calls or
+commit offsets beyond the current message, but it does not add a separate
+rebalance-drain protocol in this batch. Verify the deployed session/heartbeat
+settings against expected projection latency.

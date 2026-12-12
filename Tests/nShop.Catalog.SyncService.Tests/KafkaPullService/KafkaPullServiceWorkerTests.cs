@@ -1,9 +1,11 @@
+using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using AutoMapper;
 using Confluent.Kafka;
 using Elastic.Clients.Elasticsearch;
+using Elastic.Transport;
 using MediatR;
 using MediatR.NotificationPublishers;
 using Microsoft.Extensions.Caching.Distributed;
@@ -11,11 +13,15 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Connections;
+using MongoDB.Driver.Core.Servers;
 using nShop.Catalog.DomainEvents;
 using nShop.Catalog.SyncService.Handlers;
 using nShop.Catalog.SyncService.MongoDb;
 using nShop.Infrastructure.KafkaPullService;
 using nShop.Catalog.SyncService.Profiles;
+using StackExchange.Redis;
 
 namespace nShop.Catalog.SyncService.Tests.KafkaPullService;
 
@@ -32,8 +38,15 @@ public class KafkaPullServiceWorkerTests
             dispatched.TrySetResult();
             return Task.CompletedTask;
         });
+        var producer = FakeProducer.Create();
         ConsumerConfig? capturedConfig = null;
-        var worker = CreateWorker(mediator, consumer, config => capturedConfig = config);
+        ProducerConfig? capturedProducerConfig = null;
+        var worker = CreateWorker(
+            mediator,
+            consumer,
+            config => capturedConfig = config,
+            producer,
+            captureProducerConfig: config => capturedProducerConfig = config);
 
         await worker.StartAsync(CancellationToken.None);
         var committed = await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -41,25 +54,40 @@ public class KafkaPullServiceWorkerTests
         Assert.Equal(new Offset(5), committed.Offset);
         Assert.False(capturedConfig!.EnableAutoCommit);
         Assert.False(capturedConfig.EnableAutoOffsetStore);
+        Assert.Equal(Acks.All, capturedProducerConfig!.Acks);
+        Assert.True(capturedProducerConfig.EnableIdempotence);
         Assert.True(dispatched.Task.IsCompleted);
 
         await worker.StopAsync(CancellationToken.None);
         Assert.Equal(1, consumer.DeliveredMessages);
+        Assert.Empty(producer.Proxy.Messages);
     }
 
     [Fact]
-    public async Task Dispatch_failure_does_not_commit_or_consume_a_later_message()
+    public async Task Unresolved_failure_does_not_consume_a_later_message_before_dlq_confirmation()
     {
         var consumer = FakeConsumer.Create(CreateResult(Offset: 4), CreateResult(Offset: 5));
         var mediator = FakeMediatorProxy.Create((_, _) => Task.FromException(new InvalidOperationException("projection failed")));
-        var worker = CreateWorker(mediator, consumer);
+        var deliveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = FakeProducer.Create(async (_, _, cancellationToken) =>
+        {
+            deliveryStarted.TrySetResult();
+            await allowDelivery.Task.WaitAsync(cancellationToken);
+            return null!;
+        });
+        var worker = CreateWorker(mediator, consumer, producer: producer);
 
         await worker.StartAsync(CancellationToken.None);
-        await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await deliveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, consumer.DeliveredMessages);
+        Assert.Empty(consumer.CommittedOffsets);
+        allowDelivery.TrySetResult();
+        var committed = await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await worker.StopAsync(CancellationToken.None);
 
-        Assert.Empty(consumer.CommittedOffsets);
-        Assert.Equal(1, consumer.ConsumeCalls);
+        Assert.Equal(new Offset(5), committed.Offset);
+        Assert.Single(producer.Proxy.Messages);
     }
 
     [Fact]
@@ -79,6 +107,227 @@ public class KafkaPullServiceWorkerTests
         await worker.StopAsync(CancellationToken.None);
 
         Assert.Empty(consumer.CommittedOffsets);
+        Assert.Equal(1, consumer.DeliveredMessages);
+    }
+
+    [Fact]
+    public async Task Transient_failure_retries_and_commits_only_after_processing_succeeds()
+    {
+        var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
+        var attempts = 0;
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) => Interlocked.Increment(ref attempts) == 1
+                ? Task.FromException(new InvalidOperationException("temporary"))
+                : Task.CompletedTask),
+            consumer,
+            producer: producer,
+            options: CreateOptions(maxAttempts: 3));
+
+        await worker.StartAsync(CancellationToken.None);
+        var committed = await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Equal(2, attempts);
+        Assert.Equal(new Offset(5), committed.Offset);
+        Assert.Empty(producer.Proxy.Messages);
+    }
+
+    [Fact]
+    public async Task Retry_exhaustion_publishes_preserving_dlq_envelope_before_commit()
+    {
+        var original = CreateResult(Offset: 9);
+        original.Message.Headers.Add("x-event-id", Encoding.UTF8.GetBytes("evt-123"));
+        original.Message.Headers.Add("trace", [0, 1, 255]);
+        var consumer = FakeConsumer.Create(original);
+        var attempts = 0;
+        var deliveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = FakeProducer.Create(async (_, _, cancellationToken) =>
+        {
+            deliveryStarted.TrySetResult();
+            await allowDelivery.Task.WaitAsync(cancellationToken);
+            return null!;
+        });
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) =>
+            {
+                Interlocked.Increment(ref attempts);
+                return Task.FromException(new InvalidOperationException("projection failed"));
+            }),
+            consumer,
+            producer: producer,
+            options: CreateOptions(maxAttempts: 3));
+
+        await worker.StartAsync(CancellationToken.None);
+        await deliveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(consumer.CommittedOffsets);
+        allowDelivery.TrySetResult();
+        var committed = await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Equal(3, attempts);
+        Assert.Equal(new Offset(10), committed.Offset);
+        var published = Assert.Single(producer.Proxy.Messages);
+        Assert.Equal("catalog-projection-dlq", published.Topic);
+        Assert.Equal(original.Message.Key, published.Message.Key);
+        using var envelope = JsonDocument.Parse(published.Message.Value);
+        var root = envelope.RootElement;
+        Assert.Equal("catalog-projection", root.GetProperty("topic").GetString());
+        Assert.Equal(0, root.GetProperty("partition").GetInt32());
+        Assert.Equal(9, root.GetProperty("offset").GetInt64());
+        Assert.Equal(original.Message.Value, root.GetProperty("value").GetString());
+        Assert.Equal("catalog-consumer-tests", root.GetProperty("consumerGroup").GetString());
+        Assert.Equal(3, root.GetProperty("processingAttempts").GetInt32());
+        Assert.Equal("Unclassified", root.GetProperty("failureCategory").GetString());
+        var headers = root.GetProperty("headers").EnumerateArray().ToArray();
+        Assert.Contains(headers, header => header.GetProperty("key").GetString() == "event-type");
+        Assert.Contains(headers, header => header.GetProperty("key").GetString() == "x-event-id");
+        Assert.Contains(headers, header => header.GetProperty("key").GetString() == "trace"
+            && header.GetProperty("valueBase64").GetString() == Convert.ToBase64String([0, 1, 255]));
+    }
+
+    [Theory]
+    [InlineData("unknown", """{"Value":"payload"}""")]
+    [InlineData("System.String", "\"not-a-catalog-event\"")]
+    [InlineData(null, "{")]
+    public async Task Unsupported_type_or_malformed_payload_goes_directly_to_dlq(string? typeName, string payload)
+    {
+        var result = CreateResult(Offset: 2, value: payload);
+        if (typeName != null)
+        {
+            result.Message.Headers = new Headers { { "event-type", Encoding.UTF8.GetBytes(typeName) } };
+        }
+
+        var consumer = FakeConsumer.Create(result);
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) => Task.CompletedTask),
+            consumer,
+            producer: producer,
+            options: CreateOptions(maxAttempts: 4));
+
+        await worker.StartAsync(CancellationToken.None);
+        var committed = await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Equal(new Offset(3), committed.Offset);
+        var published = Assert.Single(producer.Proxy.Messages);
+        using var envelope = JsonDocument.Parse(published.Message.Value);
+        Assert.Equal("Permanent", envelope.RootElement.GetProperty("failureCategory").GetString());
+        Assert.Equal(1, envelope.RootElement.GetProperty("processingAttempts").GetInt32());
+        Assert.Equal(1, consumer.DeliveredMessages);
+    }
+
+    [Fact]
+    public void Catalog_failure_classifier_distinguishes_permanent_transient_and_unclassified_errors()
+    {
+        Assert.Equal(KafkaFailureCategory.Permanent,
+            CatalogProjectionFailureClassifier.Classify(new JsonException("invalid payload")));
+        Assert.Equal(KafkaFailureCategory.Retryable,
+            CatalogProjectionFailureClassifier.Classify(new MongoConnectionException(
+                new ConnectionId(new ServerId(new ClusterId(), new DnsEndPoint("localhost", 27017))),
+                "temporary")));
+        Assert.Equal(KafkaFailureCategory.Retryable,
+            CatalogProjectionFailureClassifier.Classify(new RedisConnectionException(
+                ConnectionFailureType.SocketFailure,
+                "temporary")));
+        Assert.Equal(KafkaFailureCategory.Retryable,
+            CatalogProjectionFailureClassifier.Classify(new TransportException("temporary")));
+        Assert.Equal(KafkaFailureCategory.Unclassified,
+            CatalogProjectionFailureClassifier.Classify(new InvalidOperationException("unknown projection failure")));
+    }
+
+    [Fact]
+    public async Task Cancellation_during_retry_backoff_does_not_retry_publish_or_commit()
+    {
+        var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
+        var processingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) =>
+            {
+                Interlocked.Increment(ref attempts);
+                processingStarted.TrySetResult();
+                return Task.FromException(new InvalidOperationException("temporary"));
+            }),
+            consumer,
+            producer: producer,
+            options: CreateOptions(maxAttempts: 3, initialBackoffMilliseconds: 30000));
+
+        await worker.StartAsync(CancellationToken.None);
+        await processingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, attempts);
+        Assert.Empty(consumer.CommittedOffsets);
+        Assert.Empty(producer.Proxy.Messages);
+    }
+
+    [Fact]
+    public async Task Cancellation_during_dlq_publish_does_not_commit_unfinished_message()
+    {
+        var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producer = FakeProducer.Create(async (_, _, cancellationToken) =>
+        {
+            publishing.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return null!;
+        });
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) => Task.FromException(new InvalidOperationException("projection failed"))),
+            consumer,
+            producer: producer);
+
+        await worker.StartAsync(CancellationToken.None);
+        await publishing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Empty(consumer.CommittedOffsets);
+        Assert.Single(producer.Proxy.Messages);
+    }
+
+    [Fact]
+    public async Task Dlq_failure_leaves_source_offset_uncommitted_and_reconnects()
+    {
+        var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
+        var producer = FakeProducer.Create((_, _, _) =>
+            Task.FromException<DeliveryResult<string, string>>(new KafkaException(new Error(ErrorCode.Local_MsgTimedOut))));
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) => Task.FromException(new InvalidOperationException("permanent projection failure"))),
+            consumer,
+            producer: producer);
+
+        await worker.StartAsync(CancellationToken.None);
+        await producer.Proxy.Published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Empty(consumer.CommittedOffsets);
+        Assert.Single(producer.Proxy.Messages);
+        Assert.Equal(1, consumer.ConsumeCalls);
+    }
+
+    [Fact]
+    public async Task Dlq_success_followed_by_commit_failure_is_not_reported_as_success()
+    {
+        var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
+        consumer.Proxy.CommitException = new InvalidOperationException("commit failed");
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(
+            FakeMediatorProxy.Create((_, _) => Task.FromException(new InvalidOperationException("projection failed"))),
+            consumer,
+            producer: producer);
+
+        await worker.StartAsync(CancellationToken.None);
+        await producer.Proxy.Published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.Single(producer.Proxy.Messages);
+        Assert.Empty(consumer.CommittedOffsets);
+        Assert.Equal(1, consumer.CommitCalls);
         Assert.Equal(1, consumer.ConsumeCalls);
     }
 
@@ -87,8 +336,9 @@ public class KafkaPullServiceWorkerTests
     {
         var consumer = FakeConsumer.Create(CreateResult(Offset: 4), CreateResult(Offset: 5));
         consumer.Proxy.CommitException = new InvalidOperationException("commit failed");
+        var producer = FakeProducer.Create();
         var mediator = FakeMediatorProxy.Create((_, _) => Task.CompletedTask);
-        var worker = CreateWorker(mediator, consumer);
+        var worker = CreateWorker(mediator, consumer, producer: producer);
 
         await worker.StartAsync(CancellationToken.None);
         await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -97,6 +347,7 @@ public class KafkaPullServiceWorkerTests
         Assert.Equal(1, consumer.CommitCalls);
         Assert.Equal(1, consumer.ConsumeCalls);
         Assert.Empty(consumer.CommittedOffsets);
+        Assert.Empty(producer.Proxy.Messages);
     }
 
     [Fact]
@@ -117,6 +368,17 @@ public class KafkaPullServiceWorkerTests
             return Task.CompletedTask;
         });
         var options = CreateOptions();
+        var producerCalls = 0;
+        var producer = FakeProducer.Create((_, _, _) =>
+        {
+            if (producerCalls++ == 0)
+            {
+                return Task.FromException<DeliveryResult<string, string>>(
+                    new KafkaException(new Error(ErrorCode.Local_MsgTimedOut)));
+            }
+
+            return Task.FromResult<DeliveryResult<string, string>>(null!);
+        });
         var worker = new KafkaPullServiceWorker(
             options,
             mediator,
@@ -131,7 +393,8 @@ public class KafkaPullServiceWorkerTests
                 Assert.True(firstConsumer.Proxy.Closed.Task.IsCompleted);
                 Assert.True(firstConsumer.Proxy.Disposed);
                 return replacementConsumer.Instance;
-            });
+            },
+            _ => producer.Instance);
         using var shutdown = new CancellationTokenSource();
 
         await worker.StartAsync(shutdown.Token);
@@ -141,6 +404,7 @@ public class KafkaPullServiceWorkerTests
 
         Assert.Equal(2, factoryCalls);
         Assert.Equal(2, mediatorCalls);
+        Assert.Equal(1, producerCalls);
         Assert.Equal(1, firstConsumer.DeliveredMessages);
         Assert.Equal(1, replacementConsumer.DeliveredMessages);
         Assert.Equal(new Offset(5), committed.Offset);
@@ -150,7 +414,7 @@ public class KafkaPullServiceWorkerTests
     }
 
     [Fact]
-    public async Task Concurrent_notification_handlers_propagate_failure_and_prevent_offset_commit()
+    public async Task Concurrent_notification_handler_failure_routes_whole_message_to_dlq()
     {
         var state = new HandlerState();
         var services = new ServiceCollection();
@@ -164,15 +428,17 @@ public class KafkaPullServiceWorkerTests
         await using var provider = services.BuildServiceProvider();
         var mediator = provider.GetRequiredService<IMediator>();
         var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
-        var worker = CreateWorker(mediator, consumer);
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(mediator, consumer, producer: producer);
 
         await worker.StartAsync(CancellationToken.None);
-        await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await worker.StopAsync(CancellationToken.None);
 
         Assert.True(state.SuccessfulHandlerCompleted);
-        Assert.Empty(consumer.CommittedOffsets);
-        Assert.Equal(1, consumer.ConsumeCalls);
+        Assert.Single(consumer.CommittedOffsets);
+        Assert.Equal(1, consumer.DeliveredMessages);
+        Assert.Single(producer.Proxy.Messages);
     }
 
     [Fact]
@@ -214,14 +480,16 @@ public class KafkaPullServiceWorkerTests
             value: JsonSerializer.Serialize(evt)));
         var mediator = FakeMediatorProxy.Create((notification, cancellationToken) =>
             handler.HandleAsync((ICatalogEvent)((EventNotification)notification).Event, cancellationToken));
-        var worker = CreateWorker(mediator, consumer);
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(mediator, consumer, producer: producer);
 
         await worker.StartAsync(CancellationToken.None);
-        await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await worker.StopAsync(CancellationToken.None);
 
-        Assert.Empty(consumer.CommittedOffsets);
-        Assert.Equal(1, consumer.ConsumeCalls);
+        Assert.Single(consumer.CommittedOffsets);
+        Assert.Equal(1, consumer.DeliveredMessages);
+        Assert.Single(producer.Proxy.Messages);
     }
 
     [Fact]
@@ -242,14 +510,16 @@ public class KafkaPullServiceWorkerTests
             value: JsonSerializer.Serialize(evt)));
         var mediator = FakeMediatorProxy.Create((notification, cancellationToken) =>
             handler.Handle((EventNotification)notification, cancellationToken));
-        var worker = CreateWorker(mediator, consumer);
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(mediator, consumer, producer: producer);
 
         await worker.StartAsync(CancellationToken.None);
-        await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await worker.StopAsync(CancellationToken.None);
 
-        Assert.Empty(consumer.CommittedOffsets);
-        Assert.Equal(1, consumer.ConsumeCalls);
+        Assert.Single(consumer.CommittedOffsets);
+        Assert.Equal(1, consumer.DeliveredMessages);
+        Assert.Single(producer.Proxy.Messages);
     }
 
     [Fact]
@@ -267,39 +537,59 @@ public class KafkaPullServiceWorkerTests
             value: JsonSerializer.Serialize(evt)));
         var mediator = FakeMediatorProxy.Create((notification, cancellationToken) =>
             handler.Handle((EventNotification)notification, cancellationToken));
-        var worker = CreateWorker(mediator, consumer);
+        var producer = FakeProducer.Create();
+        var worker = CreateWorker(mediator, consumer, producer: producer);
 
         await worker.StartAsync(CancellationToken.None);
-        await consumer.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await consumer.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await worker.StopAsync(CancellationToken.None);
 
-        Assert.Empty(consumer.CommittedOffsets);
-        Assert.Equal(1, consumer.ConsumeCalls);
+        Assert.Single(consumer.CommittedOffsets);
+        Assert.Equal(1, consumer.DeliveredMessages);
+        Assert.Single(producer.Proxy.Messages);
     }
 
     private static KafkaPullServiceWorker CreateWorker(
         IMediator mediator,
         FakeConsumer consumer,
-        Action<ConsumerConfig>? captureConfig = null)
+        Action<ConsumerConfig>? captureConfig = null,
+        FakeProducer? producer = null,
+        IOptions<KafkaPullServiceWorkerOptions>? options = null,
+        Action<ProducerConfig>? captureProducerConfig = null)
     {
         return new KafkaPullServiceWorker(
-            CreateOptions(),
+            options ?? CreateOptions(),
             mediator,
             NullLoggerFactory.Instance,
             config =>
             {
                 captureConfig?.Invoke(config);
                 return consumer.Instance;
+            },
+            config =>
+            {
+                captureProducerConfig?.Invoke(config);
+                return (producer ?? FakeProducer.Create()).Instance;
             });
     }
 
-    private static IOptions<KafkaPullServiceWorkerOptions> CreateOptions() =>
+    private static IOptions<KafkaPullServiceWorkerOptions> CreateOptions(
+        int maxAttempts = 1,
+        int initialBackoffMilliseconds = 0) =>
         Options.Create(new KafkaPullServiceWorkerOptions
         {
             ServiceName = "Catalog.Consumer.Tests",
             BootstrapServers = "unused:9092",
             GroupId = "catalog-consumer-tests",
             Topic = "catalog-projection",
+            DlqTopic = "catalog-projection-dlq",
+            MaxProcessingAttempts = maxAttempts,
+            RetryInitialBackoffMilliseconds = initialBackoffMilliseconds,
+            RetryMaxBackoffMilliseconds = 30000,
+            ClassifyException = CatalogProjectionFailureClassifier.Classify,
+            IsSupportedEventType = type =>
+                typeof(ICatalogEvent).IsAssignableFrom(type)
+                || typeof(nShop.Core.IntegrationEvent.IIntegrationEvent).IsAssignableFrom(type),
             LoadEventType = type => type switch
             {
                 var name when name == typeof(TestPayload).FullName => typeof(TestPayload),
@@ -357,6 +647,51 @@ public class KafkaPullServiceWorkerTests
             var proxy = (FakeConsumerProxy)(object)instance;
             proxy.Results = new Queue<ConsumeResult<string, string>>(results);
             return new FakeConsumer { Instance = instance, Proxy = proxy };
+        }
+    }
+
+    private sealed class FakeProducer
+    {
+        public required IProducer<string, string> Instance { get; init; }
+        public required FakeProducerProxy Proxy { get; init; }
+
+        public static FakeProducer Create(
+            Func<string, Message<string, string>, CancellationToken, Task<DeliveryResult<string, string>>>? publish = null)
+        {
+            var instance = DispatchProxy.Create<IProducer<string, string>, FakeProducerProxy>();
+            var proxy = (FakeProducerProxy)(object)instance;
+            proxy.Publish = publish ?? ((_, _, _) =>
+                Task.FromResult<DeliveryResult<string, string>>(null!));
+            return new FakeProducer { Instance = instance, Proxy = proxy };
+        }
+    }
+
+    public class FakeProducerProxy : DispatchProxy
+    {
+        public Func<string, Message<string, string>, CancellationToken, Task<DeliveryResult<string, string>>> Publish { get; set; } =
+            (_, _, _) => Task.FromResult<DeliveryResult<string, string>>(null!);
+        public List<(string Topic, Message<string, string> Message)> Messages { get; } = [];
+        public TaskCompletionSource Published { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == "ProduceAsync")
+            {
+                var topic = (string)args![0]!;
+                var message = (Message<string, string>)args[1]!;
+                var cancellationToken = args.OfType<CancellationToken>().FirstOrDefault();
+                Messages.Add((topic, message));
+                Published.TrySetResult();
+                return Publish(topic, message, cancellationToken);
+            }
+
+            if (targetMethod?.Name is "Dispose" or "Flush")
+            {
+                return targetMethod.ReturnType == typeof(int) ? 0 : null;
+            }
+
+            throw new NotSupportedException($"Unexpected producer call: {targetMethod?.Name}");
         }
     }
 

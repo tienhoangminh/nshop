@@ -27,7 +27,7 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
     
     public Task HandleAsync(ICatalogEvent @event, CancellationToken cancellationToken = default)
     {
-        logger.LogInformation("Handling event {@event}", @event);
+        logger.LogInformation("Handling Catalog event type {EventType}", @event.GetType().Name);
 
         return @event switch
         {

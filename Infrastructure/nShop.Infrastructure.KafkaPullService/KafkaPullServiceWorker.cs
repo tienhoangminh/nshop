@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using MediatR;
@@ -11,17 +12,30 @@ public class KafkaPullServiceWorker(
     IOptions<KafkaPullServiceWorkerOptions> options,
     IMediator mediator,
     ILoggerFactory loggerFactory,
-    Func<ConsumerConfig, IConsumer<string, string>>? consumerFactory = null) : BackgroundService
+    Func<ConsumerConfig, IConsumer<string, string>>? consumerFactory = null,
+    Func<ProducerConfig, IProducer<string, string>>? producerFactory = null) : BackgroundService
 {
+    private static readonly JsonSerializerOptions DeadLetterJsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ILogger _logger = string.IsNullOrEmpty(options.Value.ServiceName)
         ? loggerFactory.CreateLogger<KafkaPullServiceWorker>()
         : loggerFactory.CreateLogger(options.Value.ServiceName);
     private readonly KafkaPullServiceWorkerOptions _options = options.Value;
     private readonly Func<ConsumerConfig, IConsumer<string, string>> _consumerFactory =
         consumerFactory ?? (config => new ConsumerBuilder<string, string>(config).Build());
+    private readonly Func<ProducerConfig, IProducer<string, string>> _producerFactory =
+        producerFactory ?? (config => new ProducerBuilder<string, string>(config).Build());
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var producerConfig = new ProducerConfig
+        {
+            BootstrapServers = _options.BootstrapServers,
+            Acks = Acks.All,
+            EnableIdempotence = true
+        };
+
+        using var producer = _producerFactory(producerConfig);
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -37,8 +51,8 @@ public class KafkaPullServiceWorker(
                     EnableAutoOffsetStore = false
                 };
 
-                _logger.LogInformation("Trying to connect to {bs}...", config.BootstrapServers);
-                await ConnectAndProcessMessagesAsync(config, [_options.Topic], stoppingToken);
+                _logger.LogInformation("Trying to connect to {BootstrapServers}...", config.BootstrapServers);
+                await ConnectAndProcessMessagesAsync(config, [_options.Topic], producer, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -66,6 +80,7 @@ public class KafkaPullServiceWorker(
     private async Task ConnectAndProcessMessagesAsync(
         ConsumerConfig config,
         string[] topics,
+        IProducer<string, string> producer,
         CancellationToken cancellationToken)
     {
         using var consumer = _consumerFactory(config);
@@ -81,15 +96,7 @@ public class KafkaPullServiceWorker(
                     continue;
                 }
 
-                _logger.LogInformation("Consumed message from {TopicPartitionOffset}", consumeResult.TopicPartitionOffset);
-
-                await ProcessMessageAsync(consumeResult.Message, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var nextOffset = new TopicPartitionOffset(
-                    consumeResult.TopicPartition,
-                    consumeResult.Offset + 1);
-                consumer.Commit([nextOffset]);
+                await ProcessOrDeadLetterMessageAsync(consumeResult, consumer, producer, cancellationToken);
             }
         }
         finally
@@ -98,11 +105,187 @@ public class KafkaPullServiceWorker(
         }
     }
 
+    private async Task ProcessOrDeadLetterMessageAsync(
+        ConsumeResult<string, string> consumeResult,
+        IConsumer<string, string> consumer,
+        IProducer<string, string> producer,
+        CancellationToken cancellationToken)
+    {
+        var eventType = GetHeaderValue(consumeResult.Message.Headers, "event-type") ?? consumeResult.Message.Key;
+        var eventId = GetHeaderValue(consumeResult.Message.Headers, "x-event-id");
+        var maxAttempts = _options.MaxProcessingAttempts;
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _logger.LogInformation(
+                "Processing message {Topic}/{Partition}/{Offset}; event type {EventType}, event id {EventId}, attempt {Attempt}/{MaxAttempts}",
+                consumeResult.Topic,
+                consumeResult.Partition.Value,
+                consumeResult.Offset.Value,
+                eventType,
+                eventId,
+                attempt,
+                maxAttempts);
+
+            try
+            {
+                await ProcessMessageAsync(consumeResult.Message, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var category = (_options.ClassifyException ?? KafkaFailureClassifier.Classify)(exception);
+                var shouldRetry = category != KafkaFailureCategory.Permanent && attempt < maxAttempts;
+
+                if (shouldRetry)
+                {
+                    var delay = GetRetryDelay(attempt);
+                    _logger.LogWarning(
+                        exception,
+                        "Message {Topic}/{Partition}/{Offset} failed with {FailureCategory}; retry attempt {NextAttempt}/{MaxAttempts} in {RetryDelay}",
+                        consumeResult.Topic,
+                        consumeResult.Partition.Value,
+                        consumeResult.Offset.Value,
+                        category,
+                        attempt + 1,
+                        maxAttempts,
+                        delay);
+                    await Task.Delay(delay, cancellationToken);
+                    continue;
+                }
+
+                _logger.LogError(
+                    exception,
+                    "Message {Topic}/{Partition}/{Offset} failed with {FailureCategory}; sending to DLQ after attempt {Attempt}/{MaxAttempts}",
+                    consumeResult.Topic,
+                    consumeResult.Partition.Value,
+                    consumeResult.Offset.Value,
+                    category,
+                    attempt,
+                    maxAttempts);
+                await PublishToDlqAsync(
+                    consumeResult,
+                    producer,
+                    category,
+                    attempt,
+                    exception,
+                    eventType,
+                    eventId,
+                    cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                Commit(consumeResult, consumer);
+                return;
+            }
+
+            _logger.LogInformation(
+                "Projection processing succeeded for {Topic}/{Partition}/{Offset}; event type {EventType}, event id {EventId}",
+                consumeResult.Topic,
+                consumeResult.Partition.Value,
+                consumeResult.Offset.Value,
+                eventType,
+                eventId);
+            Commit(consumeResult, consumer);
+            return;
+        }
+    }
+
+    private async Task PublishToDlqAsync(
+        ConsumeResult<string, string> consumeResult,
+        IProducer<string, string> producer,
+        KafkaFailureCategory category,
+        int attempts,
+        Exception exception,
+        string? eventType,
+        string? eventId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var envelope = new DeadLetterEnvelope(
+            consumeResult.Topic,
+            consumeResult.Partition.Value,
+            consumeResult.Offset.Value,
+            consumeResult.Message.Key,
+            consumeResult.Message.Value,
+            consumeResult.Message.Headers?.Select(header => new DeadLetterHeader(
+                header.Key,
+                header.GetValueBytes() is { } bytes ? Convert.ToBase64String(bytes) : null)).ToArray() ?? [],
+            _options.GroupId,
+            attempts,
+            category.ToString(),
+            exception.GetType().FullName ?? exception.GetType().Name,
+            exception.Message,
+            DateTimeOffset.UtcNow);
+        var deadLetter = new Message<string, string>
+        {
+            Key = consumeResult.Message.Key,
+            Value = JsonSerializer.Serialize(envelope, DeadLetterJsonOptions)
+        };
+
+        _logger.LogWarning(
+            "Publishing {Topic}/{Partition}/{Offset} to DLQ topic {DlqTopic}; event type {EventType}, event id {EventId}",
+            consumeResult.Topic,
+            consumeResult.Partition.Value,
+            consumeResult.Offset.Value,
+            _options.DlqTopic,
+            eventType,
+            eventId);
+
+        try
+        {
+            await producer.ProduceAsync(_options.DlqTopic, deadLetter, cancellationToken);
+        }
+        catch (Exception exceptionDuringPublish)
+        {
+            _logger.LogError(
+                exceptionDuringPublish,
+                "DLQ delivery failed for {Topic}/{Partition}/{Offset}; source offset will remain uncommitted",
+                consumeResult.Topic,
+                consumeResult.Partition.Value,
+                consumeResult.Offset.Value);
+            throw;
+        }
+
+        _logger.LogWarning(
+            "DLQ delivery confirmed for {Topic}/{Partition}/{Offset} to {DlqTopic}",
+            consumeResult.Topic,
+            consumeResult.Partition.Value,
+            consumeResult.Offset.Value,
+            _options.DlqTopic);
+    }
+
+    private void Commit(ConsumeResult<string, string> consumeResult, IConsumer<string, string> consumer)
+    {
+        var nextOffset = new TopicPartitionOffset(
+            consumeResult.TopicPartition,
+            consumeResult.Offset + 1);
+        consumer.Commit([nextOffset]);
+        _logger.LogInformation(
+            "Committed source offset {NextOffset} for {Topic}/{Partition}/{Offset}",
+            nextOffset.Offset.Value,
+            consumeResult.Topic,
+            consumeResult.Partition.Value,
+            consumeResult.Offset.Value);
+    }
+
+    private TimeSpan GetRetryDelay(int failedAttempt)
+    {
+        var backoff = _options.RetryInitialBackoffMilliseconds * Math.Pow(2, failedAttempt - 1);
+        return TimeSpan.FromMilliseconds(Math.Min(backoff, _options.RetryMaxBackoffMilliseconds));
+    }
+
     private async Task ProcessMessageAsync(Message<string, string> message, CancellationToken cancellationToken)
     {
-        var typeKey = message.Headers != null && message.Headers.TryGetLastBytes("event-type", out var typeBytes)
-            ? System.Text.Encoding.UTF8.GetString(typeBytes)
-            : message.Key;
+        var typeKey = GetHeaderValue(message.Headers, "event-type") ?? message.Key;
+        if (string.IsNullOrWhiteSpace(typeKey))
+        {
+            throw new InvalidDataException("Message has no event type.");
+        }
 
         var eventType = GetEventType(typeKey);
         if (eventType == null)
@@ -116,7 +299,6 @@ public class KafkaPullServiceWorker(
             throw new InvalidDataException($"Message for event type '{typeKey}' deserialized to null.");
         }
 
-        _logger.LogInformation("Processing event {event}", evt);
         await mediator.Publish(new EventNotification(evt), cancellationToken);
     }
 
@@ -129,8 +311,36 @@ public class KafkaPullServiceWorker(
             t = _options.LoadEventType.Invoke(type);
         }
 
-        return t ?? AppDomain.CurrentDomain.GetAssemblies()
+        t ??= AppDomain.CurrentDomain.GetAssemblies()
             .SelectMany(a => a.GetTypes())
             .FirstOrDefault(t => t.FullName == type);
+
+        if (t != null && _options.IsSupportedEventType is { } isSupported && !isSupported(t))
+        {
+            throw new InvalidDataException($"Event type '{type}' is not supported by this consumer.");
+        }
+
+        return t;
     }
+
+    private static string? GetHeaderValue(Headers? headers, string key) =>
+        headers != null && headers.TryGetLastBytes(key, out var bytes)
+            ? Encoding.UTF8.GetString(bytes)
+            : null;
+
+    private sealed record DeadLetterEnvelope(
+        string Topic,
+        int Partition,
+        long Offset,
+        string? Key,
+        string? Value,
+        IReadOnlyList<DeadLetterHeader> Headers,
+        string ConsumerGroup,
+        int ProcessingAttempts,
+        string FailureCategory,
+        string ExceptionType,
+        string ErrorMessage,
+        DateTimeOffset FailedAtUtc);
+
+    private sealed record DeadLetterHeader(string Key, string? ValueBase64);
 }
