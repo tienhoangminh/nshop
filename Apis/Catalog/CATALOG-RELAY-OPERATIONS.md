@@ -46,3 +46,22 @@ The relay queries `$all` subscription info on an existing-group response and
 logs settings drift and the last checkpoint when the server exposes that API.
 If the server does not expose subscription settings, it warns that drift could
 not be checked. It never automatically updates or recreates an existing group.
+
+## Event ownership and unsupported events
+
+Catalog aggregate streams use GUID stream IDs, and the repository appends events
+without custom metadata. Catalog ownership is therefore identified using the
+existing persisted event-type convention: full CLR names in the
+`nShop.Catalog.DomainEvents` namespace. The relay ACKs system events and events
+outside that namespace. An unknown event type within the Catalog namespace, a
+Catalog type that does not implement `ICatalogEvent`, or a Catalog event with
+invalid JSON is parked rather than silently discarded. The integration relay
+also explicitly excludes its existing non-integration Catalog event types.
+
+An event with an empty type name is parked as unclassifiable malformed
+metadata. A non-empty malformed type name outside the Catalog namespace still
+has no reliable ownership marker and cannot be distinguished from an unrelated
+`$all` event. Future Catalog events must retain the Catalog namespace
+convention. Introducing a separate ownership marker would require a compatible
+write/read transition for existing EventStoreDB history; do not assume legacy
+events have such metadata.

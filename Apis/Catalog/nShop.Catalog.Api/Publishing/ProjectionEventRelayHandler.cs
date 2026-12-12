@@ -13,18 +13,21 @@ public class ProjectionEventRelayHandler
     private readonly IProducer<string, string> _producer;
     private readonly IEventTypeNameMapper _eventTypeNameMapper;
     private readonly string _topic;
+    private readonly string _groupName;
     private readonly ILogger<ProjectionEventRelayHandler> _logger;
 
     public ProjectionEventRelayHandler(
         IProducer<string, string> producer,
         IEventTypeNameMapper? eventTypeNameMapper,
         string topic,
-        ILogger<ProjectionEventRelayHandler> logger)
+        ILogger<ProjectionEventRelayHandler> logger,
+        string groupName)
     {
         _producer = producer ?? throw new ArgumentNullException(nameof(producer));
         _eventTypeNameMapper = eventTypeNameMapper ?? DefaultEventTypeNameMapper.Instance;
         _topic = topic ?? throw new ArgumentNullException(nameof(topic));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _groupName = groupName ?? throw new ArgumentNullException(nameof(groupName));
     }
 
     public Task HandleEventAsync(PersistentSubscription subscription, ResolvedEvent resolvedEvent, CancellationToken cancellationToken)
@@ -43,22 +46,40 @@ public class ProjectionEventRelayHandler
             return;
         }
 
-        // 2. Resolve domain event CLR type
+        if (string.IsNullOrWhiteSpace(eventType))
+        {
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Event type metadata is empty, so ownership cannot be identified.");
+            return;
+        }
+
+        // EventStoreDB $all contains events from every service; only Catalog's persisted namespace identifies ownership.
+        if (!CatalogEventTypeClassifier.IsCatalogOwned(eventType))
+        {
+            _logger.LogDebug(
+                "Acknowledging unrelated event {EventType} from stream {StreamId} (UUID {EventId}) in subscription group {GroupName}.",
+                eventType, streamId, eventUuid, _groupName);
+            await context.AckAsync(resolvedEvent);
+            return;
+        }
+
+        // 2. Resolve Catalog domain event CLR type
         var clrType = _eventTypeNameMapper.ToType(eventType);
         if (clrType == null)
         {
-            _logger.LogDebug("Event type {EventType} from stream {StreamId} (UUID {EventId}) is not a known type. Acknowledging and skipping projection relay.",
-                eventType, streamId, eventUuid);
-            await context.AckAsync(resolvedEvent);
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Catalog event type is not supported by this relay.");
             return;
         }
 
         // 3. Verify it is a Catalog projection event (ICatalogEvent)
         if (!typeof(ICatalogEvent).IsAssignableFrom(clrType))
         {
-            _logger.LogDebug("Event type {EventType} from stream {StreamId} (UUID {EventId}) does not implement ICatalogEvent. Acknowledging and skipping projection relay.",
-                eventType, streamId, eventUuid);
-            await context.AckAsync(resolvedEvent);
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Catalog event type does not implement ICatalogEvent.");
             return;
         }
 
@@ -68,16 +89,18 @@ public class ProjectionEventRelayHandler
             var parsed = JsonSerializer.Deserialize(resolvedEvent.Event.Data.Span, clrType);
             if (parsed == null)
             {
-                _logger.LogError("Poison projection event detected: deserialized null event for {EventId} of type {EventType} from stream {StreamId}. Parking event.",
-                    eventUuid, eventType, streamId);
+                _logger.LogError(
+                    "Poison Catalog projection event in subscription group {GroupName}: deserialized null event {EventId} of type {EventType} from stream {StreamId}. Parking event.",
+                    _groupName, eventUuid, eventType, streamId);
                 await context.NackAsync(PersistentSubscriptionNakEventAction.Park, "Null event payload", resolvedEvent);
                 return;
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Poison projection event detected: failed to deserialize event {EventId} of type {EventType} from stream {StreamId}. Parking event in EventStoreDB.",
-                eventUuid, eventType, streamId);
+            _logger.LogError(ex,
+                "Poison Catalog projection event in subscription group {GroupName}: failed to deserialize event {EventId} of type {EventType} from stream {StreamId}. Parking event.",
+                _groupName, eventUuid, eventType, streamId);
             await context.NackAsync(PersistentSubscriptionNakEventAction.Park, "Deserialization failure", resolvedEvent);
             return;
         }
@@ -125,5 +148,19 @@ public class ProjectionEventRelayHandler
 
             await context.NackAsync(PersistentSubscriptionNakEventAction.Retry, ex.Message, resolvedEvent);
         }
+    }
+
+    private async Task ParkEventAsync(
+        IPersistentSubscriptionContext context,
+        ResolvedEvent resolvedEvent,
+        Guid eventUuid,
+        string streamId,
+        string eventType,
+        string reason)
+    {
+        _logger.LogError(
+            "Event in subscription group {GroupName} cannot be relayed: event {EventId}, stream {StreamId}, type {EventType}. Reason: {Reason}. Parking event.",
+            _groupName, eventUuid, streamId, eventType, reason);
+        await context.NackAsync(PersistentSubscriptionNakEventAction.Park, reason, resolvedEvent);
     }
 }

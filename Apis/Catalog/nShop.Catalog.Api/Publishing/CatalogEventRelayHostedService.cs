@@ -42,14 +42,16 @@ public class CatalogEventRelayHostedService : BackgroundService
             _mapper,
             _eventTypeNameMapper,
             _options.IntegrationTopic,
-            _loggerFactory.CreateLogger<IntegrationEventRelayHandler>()
+            _loggerFactory.CreateLogger<IntegrationEventRelayHandler>(),
+            _options.IntegrationGroupName
         );
 
         var projectionHandler = new ProjectionEventRelayHandler(
             _producer,
             _eventTypeNameMapper,
             _options.ProjectionTopic,
-            _loggerFactory.CreateLogger<ProjectionEventRelayHandler>()
+            _loggerFactory.CreateLogger<ProjectionEventRelayHandler>(),
+            _options.ProjectionGroupName
         );
 
         var integrationWorker = new EventStorePersistentSubscriptionWorker(

@@ -20,6 +20,7 @@ public class IntegrationEventRelayHandler
     private readonly IMapper _mapper;
     private readonly IEventTypeNameMapper _eventTypeNameMapper;
     private readonly string _topic;
+    private readonly string _groupName;
     private readonly ILogger<IntegrationEventRelayHandler> _logger;
 
     public IntegrationEventRelayHandler(
@@ -27,13 +28,15 @@ public class IntegrationEventRelayHandler
         IMapper mapper,
         IEventTypeNameMapper? eventTypeNameMapper,
         string topic,
-        ILogger<IntegrationEventRelayHandler> logger)
+        ILogger<IntegrationEventRelayHandler> logger,
+        string groupName)
     {
         _producer = producer ?? throw new ArgumentNullException(nameof(producer));
         _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
         _eventTypeNameMapper = eventTypeNameMapper ?? DefaultEventTypeNameMapper.Instance;
         _topic = topic ?? throw new ArgumentNullException(nameof(topic));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _groupName = groupName ?? throw new ArgumentNullException(nameof(groupName));
     }
 
     public Task HandleEventAsync(PersistentSubscription subscription, ResolvedEvent resolvedEvent, CancellationToken cancellationToken)
@@ -52,13 +55,39 @@ public class IntegrationEventRelayHandler
             return;
         }
 
-        // 2. Resolve domain event CLR type
+        if (string.IsNullOrWhiteSpace(eventType))
+        {
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Event type metadata is empty, so ownership cannot be identified.");
+            return;
+        }
+
+        // EventStoreDB $all contains events from every service; only Catalog's persisted namespace identifies ownership.
+        if (!CatalogEventTypeClassifier.IsCatalogOwned(eventType))
+        {
+            _logger.LogDebug(
+                "Acknowledging unrelated event {EventType} from stream {StreamId} (UUID {EventId}) in subscription group {GroupName}.",
+                eventType, streamId, eventUuid, _groupName);
+            await context.AckAsync(resolvedEvent);
+            return;
+        }
+
+        // 2. Resolve Catalog domain event CLR type
         var clrType = _eventTypeNameMapper.ToType(eventType);
         if (clrType == null)
         {
-            _logger.LogDebug("Event type {EventType} from stream {StreamId} (UUID {EventId}) is not a known domain event. Acknowledging and skipping integration relay.",
-                eventType, streamId, eventUuid);
-            await context.AckAsync(resolvedEvent);
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Catalog event type is not supported by this relay.");
+            return;
+        }
+
+        if (!typeof(ICatalogEvent).IsAssignableFrom(clrType))
+        {
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Catalog event type does not implement ICatalogEvent.");
             return;
         }
 
@@ -70,16 +99,18 @@ public class IntegrationEventRelayHandler
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Poison event detected: failed to deserialize event {EventId} of type {EventType} from stream {StreamId}. Parking event in EventStoreDB.",
-                eventUuid, eventType, streamId);
+            _logger.LogError(ex,
+                "Poison Catalog event in subscription group {GroupName}: failed to deserialize event {EventId} of type {EventType} from stream {StreamId}. Parking event.",
+                _groupName, eventUuid, eventType, streamId);
             await context.NackAsync(PersistentSubscriptionNakEventAction.Park, "Deserialization failure", resolvedEvent);
             return;
         }
 
         if (domainEvent == null)
         {
-            _logger.LogError("Poison event detected: deserialized null event for {EventId} of type {EventType} from stream {StreamId}. Parking event.",
-                eventUuid, eventType, streamId);
+            _logger.LogError(
+                "Poison Catalog event in subscription group {GroupName}: deserialized null event {EventId} of type {EventType} from stream {StreamId}. Parking event.",
+                _groupName, eventUuid, eventType, streamId);
             await context.NackAsync(PersistentSubscriptionNakEventAction.Park, "Null event payload", resolvedEvent);
             return;
         }
@@ -92,17 +123,27 @@ public class IntegrationEventRelayHandler
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to map domain event {EventType} (UUID {EventId}) to integration event. Parking event.",
-                eventType, eventUuid);
+            _logger.LogError(ex,
+                "Failed to map Catalog event {EventType} (UUID {EventId}) in subscription group {GroupName} from stream {StreamId}. Parking event.",
+                eventType, eventUuid, _groupName, streamId);
             await context.NackAsync(PersistentSubscriptionNakEventAction.Park, "Mapping failure", resolvedEvent);
             return;
         }
 
         if (integrationEvent == null)
         {
-            _logger.LogDebug("Domain event {EventType} (UUID {EventId}) is intentionally not an integration event. Acknowledging without publishing.",
-                eventType, eventUuid);
-            await context.AckAsync(resolvedEvent);
+            if (IsIntentionallyNotPublished(domainEvent))
+            {
+                _logger.LogDebug(
+                    "Catalog event {EventType} (UUID {EventId}) in subscription group {GroupName} is intentionally excluded from integration publishing.",
+                    eventType, eventUuid, _groupName);
+                await context.AckAsync(resolvedEvent);
+                return;
+            }
+
+            await ParkEventAsync(
+                context, resolvedEvent, eventUuid, streamId, eventType,
+                "Catalog event has no integration-event mapping or intentional exclusion.");
             return;
         }
 
@@ -171,4 +212,29 @@ public class IntegrationEventRelayHandler
             _ => null
         };
     }
+
+    private async Task ParkEventAsync(
+        IPersistentSubscriptionContext context,
+        ResolvedEvent resolvedEvent,
+        Guid eventUuid,
+        string streamId,
+        string eventType,
+        string reason)
+    {
+        _logger.LogError(
+            "Event in subscription group {GroupName} cannot be relayed: event {EventId}, stream {StreamId}, type {EventType}. Reason: {Reason}. Parking event.",
+            _groupName, eventUuid, streamId, eventType, reason);
+        await context.NackAsync(PersistentSubscriptionNakEventAction.Park, reason, resolvedEvent);
+    }
+
+    private static bool IsIntentionallyNotPublished(object domainEvent) =>
+        domainEvent is CategoryPublishedEvent or
+            CategoryUnpublishedEvent or
+            ProductDeletedEvent or
+            VariationDimensionAddedEvent or
+            VariationDimensionUpdatedEvent or
+            VariationDimensionValuesChangedEvent or
+            VariantCreatedEvent or
+            VariantPublishedEvent or
+            VariantUnpublishedEvent;
 }

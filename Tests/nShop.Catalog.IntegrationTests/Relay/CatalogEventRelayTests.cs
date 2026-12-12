@@ -36,7 +36,8 @@ public class CatalogEventRelayTests
             _mapper,
             _typeNameMapper,
             "catalog",
-            NullLogger<IntegrationEventRelayHandler>.Instance
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -95,7 +96,8 @@ public class CatalogEventRelayTests
             _mapper,
             _typeNameMapper,
             "catalog",
-            NullLogger<IntegrationEventRelayHandler>.Instance
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -133,7 +135,8 @@ public class CatalogEventRelayTests
             _mapper,
             _typeNameMapper,
             "catalog",
-            NullLogger<IntegrationEventRelayHandler>.Instance
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -164,7 +167,8 @@ public class CatalogEventRelayTests
             _mapper,
             _typeNameMapper,
             "catalog",
-            NullLogger<IntegrationEventRelayHandler>.Instance
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -189,7 +193,8 @@ public class CatalogEventRelayTests
             _mapper,
             _typeNameMapper,
             "catalog",
-            NullLogger<IntegrationEventRelayHandler>.Instance
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -218,6 +223,87 @@ public class CatalogEventRelayTests
     }
 
     [Fact]
+    public async Task Integration_relay_parks_unsupported_catalog_event_types()
+    {
+        var producer = new CapturingKafkaProducer();
+        var handler = new IntegrationEventRelayHandler(
+            producer,
+            _mapper,
+            _typeNameMapper,
+            "catalog",
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
+        );
+        var context = new CapturingSubscriptionContext();
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(
+            Guid.NewGuid().ToString(),
+            Guid.NewGuid(),
+            "nShop.Catalog.DomainEvents.FutureCatalogEvent",
+            Encoding.UTF8.GetBytes("{}"));
+
+        await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
+
+        Assert.Empty(context.AcknowledgedEvents);
+        Assert.Empty(producer.ProducedMessages);
+        var nack = Assert.Single(context.NackedEvents);
+        Assert.Equal(PersistentSubscriptionNakEventAction.Park, nack.Action);
+        Assert.Contains("not supported", nack.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Integration_relay_parks_events_with_empty_event_type_metadata()
+    {
+        var producer = new CapturingKafkaProducer();
+        var handler = new IntegrationEventRelayHandler(
+            producer,
+            _mapper,
+            _typeNameMapper,
+            "catalog",
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
+        );
+        var context = new CapturingSubscriptionContext();
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(
+            Guid.NewGuid().ToString(),
+            Guid.NewGuid(),
+            string.Empty,
+            Encoding.UTF8.GetBytes("{}"));
+
+        await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
+
+        Assert.Empty(context.AcknowledgedEvents);
+        var nack = Assert.Single(context.NackedEvents);
+        Assert.Equal(PersistentSubscriptionNakEventAction.Park, nack.Action);
+        Assert.Contains("metadata is empty", nack.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Integration_relay_acks_unknown_events_owned_by_other_services()
+    {
+        var producer = new CapturingKafkaProducer();
+        var handler = new IntegrationEventRelayHandler(
+            producer,
+            _mapper,
+            _typeNameMapper,
+            "catalog",
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            "catalog-integration"
+        );
+        var context = new CapturingSubscriptionContext();
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(
+            Guid.NewGuid().ToString(),
+            Guid.NewGuid(),
+            "nShop.Inventory.DomainEvents.FutureInventoryEvent",
+            Encoding.UTF8.GetBytes("{}"));
+
+        await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
+
+        Assert.Single(context.AcknowledgedEvents);
+        Assert.Empty(context.NackedEvents);
+        Assert.Empty(producer.ProducedMessages);
+    }
+
+    [Fact]
     public async Task Projection_relay_publishes_catalog_event_with_stream_id_key_and_headers()
     {
         // Arrange
@@ -226,7 +312,8 @@ public class CatalogEventRelayTests
             producer,
             _typeNameMapper,
             "catalog-projection",
-            NullLogger<ProjectionEventRelayHandler>.Instance
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            "catalog-projection"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -283,7 +370,8 @@ public class CatalogEventRelayTests
             producer,
             _typeNameMapper,
             "catalog-projection",
-            NullLogger<ProjectionEventRelayHandler>.Instance
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            "catalog-projection"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -317,7 +405,8 @@ public class CatalogEventRelayTests
             producer,
             _typeNameMapper,
             "catalog-projection",
-            NullLogger<ProjectionEventRelayHandler>.Instance
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            "catalog-projection"
         );
 
         var context = new CapturingSubscriptionContext();
@@ -334,7 +423,7 @@ public class CatalogEventRelayTests
     }
 
     [Fact]
-    public async Task Projection_relay_acks_and_skips_non_catalog_events()
+    public async Task Projection_relay_acks_unknown_events_owned_by_other_services()
     {
         // Arrange
         var producer = new CapturingKafkaProducer();
@@ -342,12 +431,16 @@ public class CatalogEventRelayTests
             producer,
             _typeNameMapper,
             "catalog-projection",
-            NullLogger<ProjectionEventRelayHandler>.Instance
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            "catalog-projection"
         );
 
         var context = new CapturingSubscriptionContext();
-        // String type is not an ICatalogEvent
-        var resolvedEvent = TestEventHelper.CreateResolvedEvent(Guid.NewGuid().ToString(), Guid.NewGuid(), typeof(string).FullName!, JsonSerializer.SerializeToUtf8Bytes("hello"));
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(
+            Guid.NewGuid().ToString(),
+            Guid.NewGuid(),
+            "nShop.Inventory.DomainEvents.FutureInventoryEvent",
+            JsonSerializer.SerializeToUtf8Bytes(new { }));
 
         // Act
         await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
@@ -356,5 +449,58 @@ public class CatalogEventRelayTests
         Assert.Single(context.AcknowledgedEvents);
         Assert.Empty(context.NackedEvents);
         Assert.Empty(producer.ProducedMessages);
+    }
+
+    [Fact]
+    public async Task Projection_relay_parks_unsupported_catalog_event_types()
+    {
+        var producer = new CapturingKafkaProducer();
+        var handler = new ProjectionEventRelayHandler(
+            producer,
+            _typeNameMapper,
+            "catalog-projection",
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            "catalog-projection"
+        );
+        var context = new CapturingSubscriptionContext();
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(
+            Guid.NewGuid().ToString(),
+            Guid.NewGuid(),
+            "nShop.Catalog.DomainEvents.FutureCatalogEvent",
+            Encoding.UTF8.GetBytes("{}"));
+
+        await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
+
+        Assert.Empty(context.AcknowledgedEvents);
+        Assert.Empty(producer.ProducedMessages);
+        var nack = Assert.Single(context.NackedEvents);
+        Assert.Equal(PersistentSubscriptionNakEventAction.Park, nack.Action);
+        Assert.Contains("not supported", nack.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Projection_relay_parks_events_with_empty_event_type_metadata()
+    {
+        var producer = new CapturingKafkaProducer();
+        var handler = new ProjectionEventRelayHandler(
+            producer,
+            _typeNameMapper,
+            "catalog-projection",
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            "catalog-projection"
+        );
+        var context = new CapturingSubscriptionContext();
+        var resolvedEvent = TestEventHelper.CreateResolvedEvent(
+            Guid.NewGuid().ToString(),
+            Guid.NewGuid(),
+            string.Empty,
+            Encoding.UTF8.GetBytes("{}"));
+
+        await handler.HandleEventAsync(context, resolvedEvent, CancellationToken.None);
+
+        Assert.Empty(context.AcknowledgedEvents);
+        var nack = Assert.Single(context.NackedEvents);
+        Assert.Equal(PersistentSubscriptionNakEventAction.Park, nack.Action);
+        Assert.Contains("metadata is empty", nack.Reason, StringComparison.OrdinalIgnoreCase);
     }
 }

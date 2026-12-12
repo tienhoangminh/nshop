@@ -58,13 +58,15 @@ public class PersistentSubscriptionRelayIntegrationTests
             _mapper,
             DefaultEventTypeNameMapper.Instance,
             "catalog",
-            NullLogger<IntegrationEventRelayHandler>.Instance
+            NullLogger<IntegrationEventRelayHandler>.Instance,
+            options.IntegrationGroupName
         );
         var projectionHandler = new ProjectionEventRelayHandler(
             projectionProducer,
             DefaultEventTypeNameMapper.Instance,
             "catalog-projection",
-            NullLogger<ProjectionEventRelayHandler>.Instance
+            NullLogger<ProjectionEventRelayHandler>.Instance,
+            options.ProjectionGroupName
         );
 
         var streamId = Guid.NewGuid().ToString();
@@ -86,6 +88,28 @@ public class PersistentSubscriptionRelayIntegrationTests
             JsonSerializer.SerializeToUtf8Bytes(domainEvent)
         );
         await client.AppendToStreamAsync(streamId, StreamState.NoStream, new[] { eventData });
+        var foreignStreamId = Guid.NewGuid().ToString();
+        await client.AppendToStreamAsync(
+            foreignStreamId,
+            StreamState.NoStream,
+            new[]
+            {
+                new EventData(
+                    Uuid.NewUuid(),
+                    "nShop.Inventory.DomainEvents.FutureInventoryEvent",
+                    JsonSerializer.SerializeToUtf8Bytes(new { }))
+            });
+        var unsupportedStreamId = Guid.NewGuid().ToString();
+        await client.AppendToStreamAsync(
+            unsupportedStreamId,
+            StreamState.NoStream,
+            new[]
+            {
+                new EventData(
+                    Uuid.NewUuid(),
+                    "nShop.Catalog.DomainEvents.FutureCatalogEvent",
+                    JsonSerializer.SerializeToUtf8Bytes(new { }))
+            });
 
         var worker = new EventStorePersistentSubscriptionWorker(
             options.IntegrationGroupName,
@@ -115,7 +139,7 @@ public class PersistentSubscriptionRelayIntegrationTests
         Assert.Equal(options.MaxRetryCount, projectionInfo.Settings?.MaxRetryCount);
 
         // The pre-existing event is replayed by Start and excluded by End.
-        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        using (var cts = new CancellationTokenSource())
         {
             var workerTask = Task.Run(async () =>
             {
@@ -126,16 +150,27 @@ public class PersistentSubscriptionRelayIntegrationTests
                 await projectionWorker.RunAsync(cts.Token);
             });
 
-            var timeout = DateTime.UtcNow.AddSeconds(10);
-            while (DateTime.UtcNow < timeout && integrationProducer.ProducedMessages.Count == 0)
+            var timeout = DateTime.UtcNow.AddSeconds(25);
+            PersistentSubscriptionInfo? processingInfo = null;
+            while (DateTime.UtcNow < timeout)
             {
-                await Task.Delay(100);
+                if (integrationProducer.ProducedMessages.Count > 0)
+                {
+                    processingInfo = await persistentClient.GetInfoToAllAsync(options.IntegrationGroupName);
+                    if (processingInfo.Stats.ParkedMessageCount > 0)
+                    {
+                        break;
+                    }
+                }
+
+                await Task.Delay(250);
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(2));
             cts.Cancel();
             await Task.WhenAll(workerTask, projectionWorkerTask);
 
+            Assert.NotNull(processingInfo);
+            Assert.True(processingInfo.Stats.ParkedMessageCount >= 1);
             Assert.Empty(projectionProducer.ProducedMessages);
         }
 
@@ -152,6 +187,7 @@ public class PersistentSubscriptionRelayIntegrationTests
 
         var infoBeforeReuse = await persistentClient.GetInfoToAllAsync(options.IntegrationGroupName);
         Assert.Equal(options.MaxRetryCount, infoBeforeReuse.Settings?.MaxRetryCount);
+        Assert.True(infoBeforeReuse.Stats.ParkedMessageCount >= 1);
 
         var changedOptions = new EventRelayOptions
         {
