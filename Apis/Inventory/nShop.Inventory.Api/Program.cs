@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
 using nShop.Inventory.Api;
 using OpenTelemetry.Metrics;
 using nShop.Inventory.Application;
@@ -12,11 +13,16 @@ builder.AddServiceDefaults();
 
 var authority = builder.Configuration["Authentication:Authority"];
 var audience = builder.Configuration["Authentication:Audience"];
-if (!builder.Environment.IsDevelopment() &&
-    (string.IsNullOrWhiteSpace(authority) || string.IsNullOrWhiteSpace(audience)))
+var isDevelopment = builder.Environment.IsDevelopment();
+
+if (!isDevelopment && string.IsNullOrWhiteSpace(authority))
 {
-    throw new InvalidOperationException(
-        "Authentication:Authority and Authentication:Audience must be configured outside Development.");
+    throw new InvalidOperationException("Authentication:Authority must be configured outside Development.");
+}
+
+if (!isDevelopment && string.IsNullOrWhiteSpace(audience))
+{
+    throw new InvalidOperationException("Authentication:Audience must be configured outside Development.");
 }
 
 if (!string.IsNullOrWhiteSpace(authority) &&
@@ -33,6 +39,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     {
         options.Authority = authority;
         options.Audience = audience;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateIssuerSigningKey = true,
+            ValidateLifetime = true,
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+            ValidAudience = audience,
+            ClockSkew = TimeSpan.FromMinutes(5)
+        };
     });
 builder.Services.AddAuthorization();
 builder.Services.AddOpenTelemetry()

@@ -4,6 +4,7 @@ using Grpc.Core;
 using Grpc.Core.Interceptors;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using nShop.Inventory.Api;
 using nShop.Inventory.Infrastructure.Persistence;
 using nShop.Inventory.Infrastructure.Publishing;
@@ -305,14 +307,48 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
-    public void ProductionStartupRequiresJwtAuthorityAndAudience()
+    public void ProductionStartupRequiresJwtAuthority()
     {
-        using var factory = new InventoryApiFactory(fixture.ConnectionString, production: true);
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            audience: "inventory-api");
 
         var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
 
         Assert.Contains(
-            "Authentication:Authority and Authentication:Audience must be configured",
+            "Authentication:Authority must be configured outside Development.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void ProductionStartupRequiresJwtAudience()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            authority: "https://identity.example.test");
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Authentication:Audience must be configured outside Development.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void ProductionStartupRejectsInvalidJwtAuthorityUrl()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            authority: "not-a-url",
+            audience: "inventory-api");
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Authentication:Authority must be an absolute HTTPS URL.",
             exception.ToString());
     }
 
@@ -330,6 +366,45 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         Assert.Contains(
             "Authentication:Authority must be an absolute HTTPS URL",
             exception.ToString());
+    }
+
+    [Fact]
+    public void DevelopmentStartupAllowsMissingJwtConfiguration()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: false);
+
+        using var client = factory.CreateClient();
+
+        Assert.NotNull(client);
+    }
+
+    [Fact]
+    public void ValidJwtConfigurationExplicitlySetsTokenValidationOptions()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            authority: "https://identity.example.test",
+            audience: "inventory-api");
+        using var _ = factory.CreateClient();
+
+        var optionsMonitor =
+            factory.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>();
+        var options = optionsMonitor.Get(JwtBearerDefaults.AuthenticationScheme);
+        var parameters = options.TokenValidationParameters;
+
+        Assert.Equal("https://identity.example.test", options.Authority);
+        Assert.Equal("inventory-api", options.Audience);
+        Assert.True(parameters.ValidateIssuer);
+        Assert.True(parameters.ValidateAudience);
+        Assert.True(parameters.ValidateIssuerSigningKey);
+        Assert.True(parameters.ValidateLifetime);
+        Assert.True(parameters.RequireSignedTokens);
+        Assert.True(parameters.RequireExpirationTime);
+        Assert.Equal("inventory-api", parameters.ValidAudience);
+        Assert.Equal(TimeSpan.FromMinutes(5), parameters.ClockSkew);
     }
 
     private async Task ReceiveAsync(
