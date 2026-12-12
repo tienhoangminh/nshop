@@ -26,7 +26,7 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         productCollection = db.GetCollection<ProductDto>(nameof(ProductDto));
     }
     
-    public Task HandleAsync(
+    public async Task HandleAsync(
         ICatalogEvent @event,
         ProjectionEventMetadata metadata,
         CancellationToken cancellationToken = default)
@@ -38,22 +38,33 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
             metadata.StreamId,
             metadata.StreamRevision);
 
-        return @event switch
+        if (@event is CategoryCreatedEvent categoryCreatedEvent)
         {
-            CategoryCreatedEvent categoryCreatedEvent => CreateCategoryAsync(categoryCreatedEvent, cancellationToken),
+            var outcome = await CreateCategoryAsync(categoryCreatedEvent, metadata, cancellationToken);
+            EnforceCreationOutcome(outcome);
+            return;
+        }
+        if (@event is ProductCreatedEvent productCreatedEvent)
+        {
+            var outcome = await CreateProductAsync(productCreatedEvent, metadata, cancellationToken);
+            EnforceCreationOutcome(outcome);
+            return;
+        }
+
+        await (@event switch
+        {
             CategoryPublishedEvent categoryPublishedEvent => PublishCategoryAsync(categoryPublishedEvent, cancellationToken),
             CategoryUnpublishedEvent categoryUnpublishedEvent => UnpublishCategoryAsync(categoryUnpublishedEvent, cancellationToken),
             CategoryUpdatedEvent categoryUpdatedEvent => UpdateCategoryAsync(categoryUpdatedEvent, cancellationToken),
             ProductUpdatedEvent productUpdatedEvent => UpdateProductAsync(productUpdatedEvent, cancellationToken),
-            ProductCreatedEvent productCreatedEvent => CreateProductAsync(productCreatedEvent, cancellationToken),
             ProductPublishedEvent productPublishedEvent => PublishProductAsync(productPublishedEvent, cancellationToken),
             ProductUnpublishedEvent productUnpublishedEvent => UnpublishProductAsync(productUnpublishedEvent, cancellationToken),
             VariationDimensionAddedEvent variationDimensionAddedEvent => AddVariationDimensionAsync(variationDimensionAddedEvent, cancellationToken),
             VariantCreatedEvent variantCreatedEvent => CreateVariant(variantCreatedEvent, cancellationToken),
             VariantUpdatedEvent variantUpdatedEvent => UpdateVariant(variantUpdatedEvent, cancellationToken),
             VariantPriceChangedEvent variantPriceChangedEvent => ChangeVariantPrice(variantPriceChangedEvent, cancellationToken),
-            _ => throw new InvalidOperationException($"Unhandled event: {@event}"),
-        };
+            _ => throw new InvalidOperationException($"Unhandled event: {@event}")
+        });
     }
     
     private async Task UnpublishCategoryAsync(CategoryUnpublishedEvent evt, CancellationToken cancellationToken)
@@ -113,14 +124,197 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         }
     }
     
-    private async Task CreateCategoryAsync(CategoryCreatedEvent evt, CancellationToken cancellationToken)
+    private void ValidateCreationMetadata(
+        ProjectionEventMetadata metadata,
+        Guid expectedRootId,
+        ProjectionRootKind rootKind,
+        ProjectionEventKind eventKind)
+    {
+        if (metadata.EventId == Guid.Empty)
+        {
+            throw new InvalidDataException("Projection EventId must not be empty.");
+        }
+
+        if (!Guid.TryParse(metadata.StreamId, out var streamRootId) || streamRootId != expectedRootId)
+        {
+            throw new InvalidDataException(
+                $"Projection StreamId '{metadata.StreamId}' does not match root ID '{expectedRootId}'.");
+        }
+
+        var classification = ProjectionRevisionClassifier.Classify(
+            metadata.StreamRevision,
+            metadata.EventId,
+            null,
+            null,
+            rootKind,
+            eventKind);
+
+        if (classification.Status != ProjectionRevisionStatus.InitialCreation)
+        {
+            throw new InvalidDataException(
+                $"Invalid root creation metadata: {classification.Reason}");
+        }
+    }
+
+    private async Task<ProjectionRootCreationOutcome> ClassifyCategoryDuplicateAsync(
+        Guid rootId,
+        Guid incomingEventId,
+        MongoWriteException exception,
+        CancellationToken cancellationToken)
+    {
+        var rootConflict = TryIdentifyRootDuplicate(exception);
+        if (rootConflict is null)
+        {
+            throw new InvalidDataException(
+                "MongoDB duplicate-key conflict did not identify a reliable index.");
+        }
+        if (rootConflict.Value is false)
+        {
+            throw new InvalidDataException(
+                "MongoDB duplicate-key conflict concerns a different unique index.");
+        }
+
+        var existing = await categoryCollection
+            .Find(x => x.Id == rootId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return existing is null
+            ? ProjectionRootCreationOutcome.IntegrityViolation
+            : ProjectionRootCreationClassifier.ClassifyExistingRoot(
+                existing.ProjectionRevision,
+                existing.LastEventId,
+                incomingEventId);
+    }
+
+    private async Task<ProjectionRootCreationOutcome> ClassifyProductDuplicateAsync(
+        Guid rootId,
+        Guid incomingEventId,
+        MongoWriteException exception,
+        CancellationToken cancellationToken)
+    {
+        var rootConflict = TryIdentifyRootDuplicate(exception);
+        if (rootConflict is null)
+        {
+            throw new InvalidDataException(
+                "MongoDB duplicate-key conflict did not identify a reliable index.");
+        }
+        if (rootConflict.Value is false)
+        {
+            throw new InvalidDataException(
+                "MongoDB duplicate-key conflict concerns a different unique index.");
+        }
+
+        var existing = await productCollection
+            .Find(x => x.Id == rootId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return existing is null
+            ? ProjectionRootCreationOutcome.IntegrityViolation
+            : ProjectionRootCreationClassifier.ClassifyExistingRoot(
+                existing.ProjectionRevision,
+                existing.LastEventId,
+                incomingEventId);
+    }
+
+    private static bool? TryIdentifyRootDuplicate(MongoWriteException exception)
+    {
+        var details = exception.WriteError?.Details;
+        if (details is not null)
+        {
+            if (details.TryGetValue("keyPattern", out var keyPattern) &&
+                keyPattern.IsBsonDocument)
+            {
+                return keyPattern.AsBsonDocument.Contains("_id");
+            }
+            if (details.TryGetValue("indexName", out var indexName))
+            {
+                if (indexName.IsString)
+                {
+                    return indexName.AsString == "_id_";
+                }
+            }
+            if (details.TryGetValue("key", out var key) &&
+                key.IsBsonDocument)
+            {
+                var keyDocument = key.AsBsonDocument;
+                if (keyDocument.Contains("_id"))
+                {
+                    return true;
+                }
+                if (keyDocument.ElementCount > 0)
+                {
+                    return false;
+                }
+            }
+        }
+
+        var message = exception.WriteError?.Message ?? exception.Message;
+        if (message.Contains("_id_", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("dup key: { _id:", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("key: { _id:", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var indexMarker = message.IndexOf("index:", StringComparison.OrdinalIgnoreCase);
+        if (indexMarker >= 0)
+        {
+            var remainder = message[(indexMarker + "index:".Length)..].TrimStart();
+            if (remainder.StartsWith("_id_", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (remainder.Length > 0)
+            {
+                return false;
+            }
+        }
+
+        return null;
+    }
+
+    private static void EnforceCreationOutcome(ProjectionRootCreationOutcome outcome)
+    {
+        switch (outcome)
+        {
+            case ProjectionRootCreationOutcome.Applied:
+            case ProjectionRootCreationOutcome.Duplicate:
+            case ProjectionRootCreationOutcome.Stale:
+                return;
+            case ProjectionRootCreationOutcome.LegacyUnknown:
+                throw new ProjectionRootCreationLegacyException(
+                    "Existing root has unknown legacy projection revision.");
+            case ProjectionRootCreationOutcome.IntegrityViolation:
+                throw new InvalidDataException(
+                    "Root creation conflict failed integrity verification.");
+            default:
+                throw new InvalidDataException(
+                    $"Unexpected root creation outcome: {outcome}");
+        }
+    }
+
+    private async Task<ProjectionRootCreationOutcome> CreateCategoryAsync(
+        CategoryCreatedEvent evt,
+        ProjectionEventMetadata metadata,
+        CancellationToken cancellationToken)
     {
         try
         {
+            ValidateCreationMetadata(
+                metadata,
+                evt.CategoryId,
+                ProjectionRootKind.Category,
+                ProjectionEventKind.CategoryCreated);
+
             var category = mapper.Map<CategoryDto>(evt);
+            category.ProjectionRevision = 0;
+            category.LastEventId = metadata.EventId;
 
             logger.LogInformation("Create category: {id}", category.Id);
             await categoryCollection.InsertOneAsync(category, cancellationToken: cancellationToken);
+            return ProjectionRootCreationOutcome.Applied;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return await ClassifyCategoryDuplicateAsync(evt.CategoryId, metadata.EventId, ex, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -291,14 +485,30 @@ public class MongoDbReadModelSyncEventHandler : IReadModelSyncEventHandler
         }
     }
     
-    private async Task CreateProductAsync(ProductCreatedEvent evt, CancellationToken cancellationToken)
+    private async Task<ProjectionRootCreationOutcome> CreateProductAsync(
+        ProductCreatedEvent evt,
+        ProjectionEventMetadata metadata,
+        CancellationToken cancellationToken)
     {
         try
         {
+            ValidateCreationMetadata(
+                metadata,
+                evt.ProductId,
+                ProjectionRootKind.Product,
+                ProjectionEventKind.ProductCreated);
+
             var product = mapper.Map<ProductDto>(evt);
+            product.ProjectionRevision = 0;
+            product.LastEventId = metadata.EventId;
 
             logger.LogInformation("Create product: {id}", product.Id);
             await productCollection.InsertOneAsync(product, cancellationToken: cancellationToken);
+            return ProjectionRootCreationOutcome.Applied;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return await ClassifyProductDuplicateAsync(evt.ProductId, metadata.EventId, ex, cancellationToken);
         }
         catch (Exception ex) {
             logger.LogError(ex, "Error while creating product");

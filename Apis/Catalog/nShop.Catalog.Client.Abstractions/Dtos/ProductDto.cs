@@ -35,6 +35,8 @@ public class ProductDto : IDto
     public string[] Images { get; set; } = [];
     public Guid[] Groups { get; set; } = [];
     public Guid TenantId { get; set; }
+    public long ProjectionRevision { get; set; } = -1;
+    public Guid? LastEventId { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<VariationDimensionDto> VariationDimensions { get; set; }

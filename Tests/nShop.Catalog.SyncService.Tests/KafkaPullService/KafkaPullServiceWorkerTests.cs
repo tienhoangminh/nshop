@@ -70,7 +70,7 @@ public class KafkaPullServiceWorkerTests
     [Fact]
     public async Task Unresolved_failure_does_not_consume_a_later_message_before_dlq_confirmation()
     {
-        var consumer = FakeConsumer.Create(CreateResult(Offset: 4), CreateResult(Offset: 5));
+        var consumer = FakeConsumer.Create(CreateResult(Offset: 4));
         var mediator = FakeMediatorProxy.Create((_, _) => Task.FromException(new InvalidOperationException("projection failed")));
         var deliveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

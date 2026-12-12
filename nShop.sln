@@ -76,6 +76,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Catalog.ReadModels.Mo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Catalog.SyncService.Tests", "Tests\nShop.Catalog.SyncService.Tests\nShop.Catalog.SyncService.Tests.csproj", "{F94A57FB-A00E-4AD7-9876-6AABE8491568}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "nShop.Catalog.MongoDb.IntegrationTests", "Tests\nShop.Catalog.MongoDb.IntegrationTests\nShop.Catalog.MongoDb.IntegrationTests.csproj", "{1D2393AB-C564-4DC2-A520-A46855C23454}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -202,6 +204,10 @@ Global
 		{F94A57FB-A00E-4AD7-9876-6AABE8491568}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F94A57FB-A00E-4AD7-9876-6AABE8491568}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F94A57FB-A00E-4AD7-9876-6AABE8491568}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1D2393AB-C564-4DC2-A520-A46855C23454}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1D2393AB-C564-4DC2-A520-A46855C23454}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1D2393AB-C564-4DC2-A520-A46855C23454}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1D2393AB-C564-4DC2-A520-A46855C23454}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{DD864A69-21C2-409F-B962-A23C7AACD42F} = {5B552AE2-E03C-4A77-A502-FF0EF9E439D7}
@@ -229,5 +235,6 @@ Global
 		{68D74835-3501-4C2D-B364-87B3F591EF42} = {74FBA8A9-D141-4AAB-B833-9FEB4951A9A9}
 		{2068AB3A-7DC3-4687-8C33-D24483BAAD7D} = {C3ABF23A-CE56-4AC7-AC09-240079B517B8}
 		{F94A57FB-A00E-4AD7-9876-6AABE8491568} = {B3FF89D0-5EF7-47A3-9B45-3CB30D0820C3}
+		{1D2393AB-C564-4DC2-A520-A46855C23454} = {B3FF89D0-5EF7-47A3-9B45-3CB30D0820C3}
 	EndGlobalSection
 EndGlobal

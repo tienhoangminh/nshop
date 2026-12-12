@@ -1,6 +1,7 @@
 using Elastic.Transport;
 using MongoDB.Driver;
 using StackExchange.Redis;
+using nShop.Catalog.SyncService.MongoDb;
 
 namespace nShop.Catalog.SyncService;
 
@@ -15,6 +16,7 @@ public static class CatalogProjectionFailureClassifier
         return failure switch
         {
             InvalidDataException or JsonException => KafkaFailureCategory.Permanent,
+            ProjectionRootCreationLegacyException => KafkaFailureCategory.Retryable,
             MongoConnectionException or MongoExecutionTimeoutException
                 or RedisConnectionException or RedisTimeoutException
                 or TransportException => KafkaFailureCategory.Retryable,
