@@ -393,31 +393,54 @@ Evidence: `ReserveStockCommandHandler.cs:22-91`. Error mapping: `InventoryGrpcSe
 
 ```mermaid
 sequenceDiagram
-  participant BG as OutboxPublisherBackgroundService
-  participant P as OutboxPublisher
-  participant DB as PostgreSQL
-  participant B as KafkaEventBus
-  participant K as Kafka
-  loop every iteration (scope per batch)
-    BG->>P: PublishBatchAsync
-    P->>DB: BEGIN; SELECT ... ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-    P->>DB: SET lease_id, lease_until = now+1min; COMMIT
-    alt row is poison (unknown type / bad JSON)
-      P->>DB: fenced UPDATE dead_lettered_at = now (quarantine)
-    else
-      P->>B: PublishAsync(event)
-      B->>K: ProduceAsync(key = type FullName, value = JSON)
-      alt delivery report OK
-        K-->>B: Persisted
-        P->>DB: fenced UPDATE published_at = now, lease = NULL
-        Note over P,BG: if this UPDATE throws (DB down), the exception escapes PublishBatchAsync, BG waits 5 s, and the message is re-published after the lease expires (W2)
-      else ProduceException / other
-        P->>DB: fenced UPDATE attempt_count+1, next_attempt_at = now + 2^(attempts so far) s (or dead_lettered_at at the 10th failure)
-      end
+    participant C as gRPC client
+    participant G as InventoryGrpcService
+    participant H as ReserveStockCommandHandler
+    participant DB as PostgreSQL
+
+    C->>G: ReserveStock(requestId, wh, variant, qty) + JWT
+    G->>G: ParseGuid / ParseQuantity (InvalidArgument)
+    G->>H: Send(ReserveStockCommand)
+    H->>H: Validate tenant, qty, and requestId
+
+    H->>DB: BEGIN
+    H->>DB: pg_advisory_xact_lock(tenant, requestId)
+    Note over H,DB: L1 - Idempotency lock
+
+    H->>DB: SELECT reservation WHERE (tenant, requestId)
+
+    alt Reservation already exists
+        alt Same payload
+            H-->>G: Return existing reservation
+        else Different payload
+            H-->>G: IdempotencyConflict
+            Note over H,DB: Transaction disposed and rolled back
+        end
+    else New reservation
+        H->>DB: pg_advisory_xact_lock(tenant, wh:variant)
+        Note over H,DB: L3 - Stock key lock
+
+        H->>DB: SELECT stock_balances FOR UPDATE
+        Note over H,DB: L4 - Row-level lock
+
+        H->>H: Check qty against available stock
+        H->>H: balance.Reserve()
+        H->>H: StockReservation.Create()
+
+        H->>H: StockReservedIntegrationEvent.Create()
+        Note over H: EventId = NewGuid, Timestamp = UtcNow
+
+        H->>DB: UPDATE balance
+        H->>DB: INSERT reservation
+        H->>DB: INSERT outbox_messages
+
+        H->>DB: COMMIT
+        Note over H,DB: Advisory and row locks released
+
+        H-->>G: Success(reservation)
     end
-    P->>DB: metrics snapshot (aggregate over outbox_messages)
-    BG->>BG: if 0 claimed → wait 1 s
-  end
+
+    G-->>C: StockReservationResponse
 ```
 
 Evidence: `OutboxPublisherBackgroundService.cs:18-39`; `OutboxPublisher.cs:20-128`; `OutboxMessageRepository.cs`.
