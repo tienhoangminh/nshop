@@ -162,16 +162,32 @@ A confirmed defect should graduate into a failing test once the fix starts.
 
 ```mermaid
 sequenceDiagram
-  participant T as Test
-  participant DB as PostgreSQL (container)
-  participant H as ReceiveStockCommandHandler (production)
-  T->>DB: CREATE TRIGGER … BEFORE INSERT ON outbox_messages RAISE
-  T->>H: Handle(Receive 5)
-  H->>DB: BEGIN; advisory locks; upsert balance; insert movement; insert outbox → trigger raises
-  DB-->>H: error → transaction rolled back
-  H-->>T: DbUpdateException
-  T->>DB: DROP TRIGGER (finally)
-  T->>DB: SELECT balances → empty (atomicity proven)
+    participant T as Test
+    participant DB as PostgreSQL (container)
+    participant H as ReceiveStockCommandHandler (production)
+
+    T->>DB: CREATE TRIGGER BEFORE INSERT ON outbox_messages
+    Note over T,DB: Trigger raises an exception
+
+    T->>H: Handle(Receive 5)
+
+    H->>DB: BEGIN
+    H->>DB: Acquire advisory locks
+    H->>DB: Upsert stock balance
+    H->>DB: INSERT stock movement
+    H->>DB: INSERT outbox message
+
+    DB-->>H: Trigger raises exception
+    Note over H,DB: Transaction rolled back
+
+    H-->>T: DbUpdateException
+
+    T->>DB: DROP TRIGGER
+    Note over T,DB: Cleanup in finally block
+
+    T->>DB: SELECT stock balances
+    DB-->>T: No persisted balance changes
+    Note over T,DB: Atomicity verified
 ```
 
 ## 7. Design patterns and principles
