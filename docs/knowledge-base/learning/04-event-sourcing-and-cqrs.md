@@ -251,30 +251,36 @@ can get `NotFound`. Under Aspire the read side is empty unless SyncService is st
 
 ```mermaid
 sequenceDiagram
-  participant G as CatalogApi (gRPC)
-  participant H as PublishProductCommandHandler
-  participant R as EventStoreDBRepository
-  participant ES as EventStoreDB
-  participant P as Product
-  G->>H: mediator.Send(PublishProductCommand)
-  H->>R: FindAsync<Product>(id)
-  R->>ES: ReadStreamAsync(id, from 0)
-  ES-->>R: events 0..n
-  R->>P: Project(e_i) for each; Version := n
-  H->>P: Publish() → Apply(ProductPublishedEvent)
-  Note over P: throws InvalidOperationException if already published (nothing appended)
-  H->>R: UpdateAsync(id, product)
-  R->>ES: Append(expectedRevision = n, [ProductPublishedEvent])
-  alt someone appended n+1 meanwhile
-    ES-->>R: wrong expected version
-    R-->>H: client throws WrongExpectedVersionException (not caught)
-    H-->>G: exception escapes → gRPC status Unknown (KL-02)
-  else
-    ES-->>R: NextExpectedStreamRevision = n+1
-    R-->>H: Version := n+1
-    H->>P: ResetEvents()
-    H-->>G: Result.Success
-  end
+    participant G as CatalogApi (gRPC)
+    participant H as PublishProductCommandHandler
+    participant R as EventStoreDBRepository
+    participant ES as EventStoreDB
+    participant P as Product
+
+    G->>H: mediator.Send(PublishProductCommand)
+    H->>R: FindAsync<Product>(id)
+    R->>ES: ReadStreamAsync(id, from 0)
+    ES-->>R: events 0..n
+    R->>P: Project(e_i) for each
+    Note over R,P: Version = n
+
+    H->>P: Publish()
+    Note over P: Apply(ProductPublishedEvent)
+    Note over P: Throws InvalidOperationException if already published (nothing appended)
+
+    H->>R: UpdateAsync(id, product)
+    R->>ES: Append(expectedRevision = n, [ProductPublishedEvent])
+
+    alt someone appended n+1 meanwhile
+        ES-->>R: WrongExpectedVersionException
+        R-->>H: Exception propagates (not caught)
+        H-->>G: Exception escapes, gRPC status Unknown (KL-02)
+    else append succeeds
+        ES-->>R: NextExpectedStreamRevision = n+1
+        R-->>H: Version = n+1
+        H->>P: ResetEvents()
+        H-->>G: Result.Success
+    end
 ```
 
 Evidence: `Apis/Catalog/nShop.Catalog.Api/Handlers/Commands/PublishProductCommandHandler.cs:13-36`. On a conflict this
