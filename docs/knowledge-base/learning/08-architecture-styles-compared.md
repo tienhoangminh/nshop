@@ -177,15 +177,28 @@ ordering) and KL-21 (Inventory's key = type name).
 
 ```mermaid
 sequenceDiagram
-  participant U as Client
-  participant C as Catalog
-  participant I as Inventory
-  U->>C: UpdateProduct
-  C->>C: load stream → fold → command → append (expected revision)
-  Note over C: committed; reads still old until relay → Kafka → SyncService → stores
-  U->>I: ReserveStock
-  I->>I: BEGIN; locks; read balance; mutate; insert movement + outbox; COMMIT
-  Note over I: committed; reads immediately consistent; event published later
+    participant U as Client
+    participant C as Catalog
+    participant I as Inventory
+
+    U->>C: UpdateProduct
+    C->>C: Load event stream
+    C->>C: Fold events to rebuild state
+    C->>C: Execute command
+    C->>C: Append with expected revision
+    Note over C: Changes committed to EventStoreDB
+    Note over C: Read models remain stale until relay, Kafka, SyncService and projections complete
+
+    U->>I: ReserveStock
+    I->>I: BEGIN
+    I->>I: Acquire locks
+    I->>I: Read stock balance
+    I->>I: Mutate inventory state
+    I->>I: Insert movement and outbox message
+    I->>I: COMMIT
+    Note over I: Changes committed to PostgreSQL
+    Note over I: Transactional reads reflect committed state
+    Note over I: Integration event published asynchronously
 ```
 
 ## 7. Design patterns and principles
