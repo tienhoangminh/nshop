@@ -166,15 +166,28 @@ All evidence is in the KL table's `Evidence` column; this topic adds no new code
 
 ```mermaid
 sequenceDiagram
-  participant Dev as Team
-  participant Code as SyncService
-  participant Ops as Operations
-  Dev->>Code: Fix KL-11, KL-15 (+ tests from Topic 11 exercises)
-  Dev->>Code: KL-13 revision guards; KL-36 missing-root policy
-  Dev->>Code: KL-33 backpressure for Retryable failures
-  Ops->>Ops: Create a new projection subscription group at Start (per CATALOG-RELAY-OPERATIONS.md)
-  Ops->>Code: Replay into fresh read models; compare; switch reads
-  Note over Code: Read models now converge despite duplicates and reordering (KL-17 neutralized)
+    participant Dev as Team
+    participant Code as SyncService
+    participant Ops as Operations
+
+    Dev->>Code: Fix KL-11 and KL-15
+    Note over Dev,Code: Add tests from Topic 11 exercises
+
+    Dev->>Code: Implement KL-13 revision guards
+    Dev->>Code: Define KL-36 missing-root policy
+    Dev->>Code: Implement KL-33 backpressure for Retryable failures
+
+    Ops->>Ops: Create new projection subscription group
+    Note over Ops: Start from beginning
+    Note over Ops: Follow CATALOG-RELAY-OPERATIONS.md
+
+    Ops->>Code: Replay events into fresh read models
+    Ops->>Ops: Compare projection results
+    Ops->>Ops: Switch reads to rebuilt models
+
+    Note over Code: Expected outcome after fixes and successful replay
+    Note over Code: Read models converge despite duplicates and reordering
+    Note over Code: KL-17 ordering risk mitigated by revision guards
 ```
 
 ## 7. Design patterns and principles
