@@ -363,28 +363,54 @@ table (Observed).
 
 ```mermaid
 sequenceDiagram
-  participant C as gRPC client
-  participant G as InventoryGrpcService
-  participant H as ReserveStockCommandHandler
-  participant DB as PostgreSQL
-  C->>G: ReserveStock(requestId, wh, variant, qty) + JWT
-  G->>G: ParseGuid / ParseQuantity (InvalidArgument)
-  G->>H: Send(ReserveStockCommand)
-  H->>H: tenant ≠ Empty, qty valid, requestId ≠ Empty
-  H->>DB: BEGIN
-  H->>DB: pg_advisory_xact_lock(tenant, requestId)       [L1′]
-  H->>DB: SELECT reservation WHERE (tenant, requestId)
-  alt already exists
-    H-->>G: same payload → existing reservation / else IdempotencyConflict (dispose → ROLLBACK)
-  end
-  H->>DB: pg_advisory_xact_lock(tenant, "wh:variant")    [L3]
-  H->>DB: SELECT ... stock_balances ... FOR UPDATE         [L4]
-  H->>H: qty ≤ available? balance.Reserve(); StockReservation.Create()
-  H->>H: StockReservedIntegrationEvent.Create() (EventId = NewGuid, Timestamp = UtcNow)
-  H->>DB: UPDATE balance; INSERT reservation; INSERT outbox_messages
-  H->>DB: COMMIT  (all advisory + row locks released)
-  H-->>G: Success(reservation)
-  G-->>C: StockReservationResponse
+    participant C as gRPC client
+    participant G as InventoryGrpcService
+    participant H as ReserveStockCommandHandler
+    participant DB as PostgreSQL
+
+    C->>G: ReserveStock(requestId, wh, variant, qty) + JWT
+    G->>G: ParseGuid / ParseQuantity (InvalidArgument)
+    G->>H: Send(ReserveStockCommand)
+    H->>H: Validate tenant, qty, and requestId
+
+    H->>DB: BEGIN
+    H->>DB: pg_advisory_xact_lock(tenant, requestId)
+    Note over H,DB: L1 - Idempotency lock
+
+    H->>DB: SELECT reservation WHERE (tenant, requestId)
+
+    alt Reservation already exists
+        alt Same payload
+            H-->>G: Return existing reservation
+        else Different payload
+            H-->>G: IdempotencyConflict
+            Note over H,DB: Transaction disposed and rolled back
+        end
+    else New reservation
+        H->>DB: pg_advisory_xact_lock(tenant, wh:variant)
+        Note over H,DB: L3 - Stock key lock
+
+        H->>DB: SELECT stock_balances FOR UPDATE
+        Note over H,DB: L4 - Row-level lock
+
+        H->>H: Check qty against available stock
+        H->>H: balance.Reserve()
+        H->>H: StockReservation.Create()
+
+        H->>H: StockReservedIntegrationEvent.Create()
+        Note over H: EventId = NewGuid, Timestamp = UtcNow
+
+        H->>DB: UPDATE balance
+        H->>DB: INSERT reservation
+        H->>DB: INSERT outbox_messages
+
+        H->>DB: COMMIT
+        Note over H,DB: Advisory and row locks released
+
+        H-->>G: Success(reservation)
+    end
+
+    G-->>C: StockReservationResponse
 ```
 
 Evidence: `ReserveStockCommandHandler.cs:22-91`. Error mapping: `InventoryGrpcService.cs:183-205`.
