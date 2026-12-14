@@ -419,54 +419,51 @@ Evidence: `ReserveStockCommandHandler.cs:22-91`. Error mapping: `InventoryGrpcSe
 
 ```mermaid
 sequenceDiagram
-    participant C as gRPC client
-    participant G as InventoryGrpcService
-    participant H as ReserveStockCommandHandler
+    participant BG as OutboxPublisherBackgroundService
+    participant P as OutboxPublisher
     participant DB as PostgreSQL
+    participant B as KafkaEventBus
+    participant K as Kafka
 
-    C->>G: ReserveStock(requestId, wh, variant, qty) + JWT
-    G->>G: ParseGuid / ParseQuantity (InvalidArgument)
-    G->>H: Send(ReserveStockCommand)
-    H->>H: Validate tenant, qty, and requestId
+    loop Every iteration (scope per batch)
+        BG->>P: PublishBatchAsync
 
-    H->>DB: BEGIN
-    H->>DB: pg_advisory_xact_lock(tenant, requestId)
-    Note over H,DB: L1 - Idempotency lock
+        P->>DB: BEGIN
+        P->>DB: SELECT ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+        P->>DB: SET lease_id and lease_until = now + 1 min
+        P->>DB: COMMIT
 
-    H->>DB: SELECT reservation WHERE (tenant, requestId)
+        alt Poison message (unknown type or bad JSON)
+            P->>DB: Fenced UPDATE dead_lettered_at = now
+            Note over P,DB: Quarantine message
 
-    alt Reservation already exists
-        alt Same payload
-            H-->>G: Return existing reservation
-        else Different payload
-            H-->>G: IdempotencyConflict
-            Note over H,DB: Transaction disposed and rolled back
+        else Valid message
+            P->>B: PublishAsync(event)
+            B->>K: ProduceAsync(key = type FullName, value = JSON)
+
+            alt Delivery report OK
+                K-->>B: Persisted
+                P->>DB: Fenced UPDATE published_at = now
+                P->>DB: Clear lease
+
+                Note over P,BG: If DB update fails, exception escapes PublishBatchAsync
+                Note over BG: Wait 5 seconds
+                Note over P,DB: Message may be republished after lease expiration (W2)
+
+            else ProduceException or other failure
+                P->>DB: Fenced UPDATE attempt_count + 1
+                P->>DB: SET next_attempt_at using exponential backoff
+                Note over P,DB: Delay = 2^(attempts so far) seconds
+                Note over P,DB: Quarantine at the 10th failure
+            end
         end
-    else New reservation
-        H->>DB: pg_advisory_xact_lock(tenant, wh:variant)
-        Note over H,DB: L3 - Stock key lock
 
-        H->>DB: SELECT stock_balances FOR UPDATE
-        Note over H,DB: L4 - Row-level lock
+        P->>DB: Metrics snapshot over outbox_messages
 
-        H->>H: Check qty against available stock
-        H->>H: balance.Reserve()
-        H->>H: StockReservation.Create()
-
-        H->>H: StockReservedIntegrationEvent.Create()
-        Note over H: EventId = NewGuid, Timestamp = UtcNow
-
-        H->>DB: UPDATE balance
-        H->>DB: INSERT reservation
-        H->>DB: INSERT outbox_messages
-
-        H->>DB: COMMIT
-        Note over H,DB: Advisory and row locks released
-
-        H-->>G: Success(reservation)
+        opt No rows claimed
+            BG->>BG: Wait 1 second
+        end
     end
-
-    G-->>C: StockReservationResponse
 ```
 
 Evidence: `OutboxPublisherBackgroundService.cs:18-39`; `OutboxPublisher.cs:20-128`; `OutboxMessageRepository.cs`.
