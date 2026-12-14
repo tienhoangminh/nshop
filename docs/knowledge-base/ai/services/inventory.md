@@ -61,23 +61,32 @@
 
 ```mermaid
 sequenceDiagram
-  participant G as InventoryGrpcService
-  participant H as ReserveStockCommandHandler
-  participant DB as PostgreSQL (one transaction)
-  G->>H: ReserveStockCommand(requestId, wh, variant, qty)
-  H->>H: tenant != Empty, qty valid > 0, requestId != Empty
-  H->>DB: BEGIN
-  H->>DB: pg_advisory_xact_lock(hashtext(tenant), hashtext(requestId))
-  H->>DB: SELECT reservation by (tenant, requestId)
-  alt existing
-    H-->>G: same payload → Success(existing) / else IdempotencyConflict (rollback on dispose)
-  end
-  H->>DB: pg_advisory_xact_lock(hashtext(tenant), hashtext("wh:variant"))
-  H->>DB: SELECT ... FROM stock_balances ... FOR UPDATE
-  H->>H: balance.Reserve(qty); StockReservation.Create
-  H->>DB: UPDATE balance; INSERT reservation; INSERT outbox_messages
-  H->>DB: SaveChanges; COMMIT
-  H-->>G: Success(reservation)
+    participant G as InventoryGrpcService
+    participant H as ReserveStockCommandHandler
+    participant DB as PostgreSQL (one transaction)
+
+    G->>H: ReserveStockCommand(requestId, wh, variant, qty)
+    H->>H: Validate tenant, qty, and requestId
+    H->>DB: BEGIN
+    H->>DB: pg_advisory_xact_lock(hashtext(tenant), hashtext(requestId))
+    H->>DB: SELECT reservation by (tenant, requestId)
+
+    alt Existing reservation
+        H-->>G: Same payload returns Success(existing)
+        Note over H,DB: Different payload returns IdempotencyConflict
+        Note over H,DB: Transaction rolls back on dispose
+    else New reservation
+        H->>DB: pg_advisory_xact_lock(hashtext(tenant), hashtext(wh:variant))
+        H->>DB: SELECT stock_balances FOR UPDATE
+        H->>H: balance.Reserve(qty)
+        H->>H: StockReservation.Create
+        H->>DB: UPDATE balance
+        H->>DB: INSERT reservation
+        H->>DB: INSERT outbox_messages
+        H->>DB: SaveChanges
+        H->>DB: COMMIT
+        H-->>G: Success(reservation)
+    end
 ```
 
 Evidence: `Apis/Inventory/nShop.Inventory.Application/Handlers/ReserveStockCommandHandler.cs:22-92`, `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/StockReservationRepository.cs:40-48`,
