@@ -100,13 +100,29 @@ consistent and may legitimately return `NotFound` right after a successful creat
 
 ```mermaid
 sequenceDiagram
-  participant A as Receive(key K, qty 5)
-  participant B as Receive(key K, qty 5) (retry)
-  participant DB as PostgreSQL
-  A->>DB: BEGIN; advisory lock (tenant, "ReceiveStock:K")
-  B->>DB: BEGIN; advisory lock (same) → waits
-  A->>DB: no record → mutate, insert record + outbox → COMMIT (lock released)
-  B->>DB: lock acquired → record found, same hash → return snapshot → ROLLBACK
+    participant A as Receive (key K, qty 5)
+    participant B as Receive retry (key K, qty 5)
+    participant DB as PostgreSQL
+
+    A->>DB: BEGIN
+    A->>DB: Advisory lock (tenant, ReceiveStock:K)
+
+    B->>DB: BEGIN
+    B->>DB: Advisory lock (same key)
+    Note over B,DB: Wait for A to release lock
+
+    A->>DB: No existing record found
+    A->>DB: Mutate stock
+    A->>DB: INSERT idempotency record
+    A->>DB: INSERT outbox message
+    A->>DB: COMMIT
+    Note over A,DB: Advisory lock released
+
+    DB-->>B: Lock acquired
+    B->>DB: Find existing record
+    DB-->>B: Record found with matching hash
+    B->>B: Return stored snapshot
+    B->>DB: ROLLBACK
 ```
 
 ---
