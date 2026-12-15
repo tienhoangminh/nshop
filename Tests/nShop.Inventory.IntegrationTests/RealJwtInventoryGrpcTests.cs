@@ -1,8 +1,11 @@
+extern alias InventoryClient;
+
 using System.Security.Cryptography;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +15,8 @@ using Microsoft.Extensions.Options;
 using nShop.Inventory.Api;
 using nShop.Inventory.Domain;
 using nShop.Inventory.Infrastructure.Publishing;
+using ClientApi = InventoryClient::nShop.Inventory.Api;
+using InventoryClient::nShop.Inventory.Client;
 
 namespace nShop.Inventory.IntegrationTests;
 
@@ -259,6 +264,104 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         Assert.Empty(await verifyTenantA.StockMovements.ToListAsync());
     }
 
+    [Fact]
+    public async Task RegisteredClientDoesNotForwardAmbientAuthorizationAndUnauthenticatedCallIsRejected()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+
+        var ambient = new DefaultHttpContext();
+        ambient.Request.Headers.Authorization = "Bearer " + issuer.CreateToken(tenantId);
+        using var registered = new RegisteredInventoryClient(
+            factory,
+            services => services.AddSingleton<IHttpContextAccessor>(
+                new HttpContextAccessor { HttpContext = ambient }));
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await registered.Client.GetStockBalanceAsync(new ClientApi.GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+        Assert.NotEmpty(registered.Recorder.Requests);
+        Assert.All(registered.Recorder.Requests, request => Assert.False(request.HasAuthorization));
+    }
+
+    [Fact]
+    public async Task RegisteredClientAuthenticatesWithExplicitSignedJwt()
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var registered = new RegisteredInventoryClient(factory);
+
+        var headers = Bearer(issuer.CreateToken(tenantId));
+        await registered.Client.ReceiveStockAsync(
+            new ClientApi.ReceiveStockRequest
+            {
+                WarehouseId = warehouseId.ToString(),
+                VariantId = variantId.ToString(),
+                Quantity = "4",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            },
+            headers: headers);
+
+        var balance = await registered.Client.GetStockBalanceAsync(
+            new ClientApi.GetStockBalanceRequest
+            {
+                WarehouseId = warehouseId.ToString(),
+                VariantId = variantId.ToString()
+            },
+            headers: headers);
+
+        Assert.Equal("4", balance.OnHandQuantity);
+        Assert.All(registered.Recorder.Requests, request => Assert.True(request.HasAuthorization));
+    }
+
+    [Theory]
+    [InlineData("wrong-issuer")]
+    [InlineData("wrong-audience")]
+    [InlineData("invalid-signature")]
+    [InlineData("expired")]
+    public async Task RegisteredClientRejectsInvalidSignedJwt(string kind)
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var registered = new RegisteredInventoryClient(factory);
+
+        var token = kind switch
+        {
+            "wrong-issuer" => issuer.CreateToken(
+                tenantId,
+                issuer: issuer.Authority + "/wrong"),
+            "wrong-audience" => issuer.CreateToken(
+                tenantId,
+                audience: "another-api"),
+            "invalid-signature" => CreateTokenWithDifferentSigningKey(tenantId),
+            "expired" => CreateExpiredToken(tenantId),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await registered.Client.ReceiveStockAsync(
+                new ClientApi.ReceiveStockRequest
+                {
+                    WarehouseId = warehouseId.ToString(),
+                    VariantId = variantId.ToString(),
+                    Quantity = "1",
+                    IdempotencyKey = Guid.NewGuid().ToString()
+                },
+                headers: Bearer(token)));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+        Assert.All(registered.Recorder.Requests, request => Assert.True(request.HasAuthorization));
+    }
+
     private string CreateTokenWithDifferentSigningKey(Guid tenantId)
     {
         using var differentKey = RSA.Create(2048);
@@ -351,4 +454,54 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
             });
         }
     }
+
+    /// <summary>
+    /// Resolves the typed Inventory client from <see cref="InventoryClientRegistrationExtensions.RegisterInventoryClient"/>
+    /// while routing its HTTP traffic to the in-memory test server.
+    /// </summary>
+    private sealed class RegisteredInventoryClient : IDisposable
+    {
+        private readonly ServiceProvider provider;
+
+        public RegisteredInventoryClient(
+            RealJwtInventoryApiFactory factory,
+            Action<IServiceCollection>? configureServices = null)
+        {
+            Recorder = new RecordingHandler(factory.Server.CreateHandler());
+            var services = new ServiceCollection();
+            services.RegisterInventoryClient(factory.Server.BaseAddress.ToString());
+            services.AddPassThroughServiceEndpointProvider();
+            services.ConfigureHttpClientDefaults(http =>
+                http.ConfigurePrimaryHttpMessageHandler(() => Recorder));
+            configureServices?.Invoke(services);
+
+            provider = services.BuildServiceProvider();
+            Client = provider.GetRequiredService<ClientApi.InventoryService.InventoryServiceClient>();
+        }
+
+        public ClientApi.InventoryService.InventoryServiceClient Client { get; }
+
+        public RecordingHandler Recorder { get; }
+
+        public void Dispose() => provider.Dispose();
+    }
+
+    private sealed class RecordingHandler(HttpMessageHandler innerHandler)
+        : DelegatingHandler(innerHandler)
+    {
+        public List<RecordedRequest> Requests { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var hasAuthorization = request.Headers.TryGetValues("authorization", out var values);
+            Requests.Add(new RecordedRequest(
+                hasAuthorization,
+                values is null ? null : string.Join(",", values)));
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed record RecordedRequest(bool HasAuthorization, string? Authorization);
 }

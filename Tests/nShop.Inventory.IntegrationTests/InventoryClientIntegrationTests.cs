@@ -1,15 +1,12 @@
-using Grpc.Core;
-using Grpc.Core.Interceptors;
-using Grpc.Net.Client;
-using Microsoft.AspNetCore.Http;
+extern alias InventoryClient;
+
 using Microsoft.Extensions.DependencyInjection;
-using nShop.Inventory.Api;
-using nShop.Inventory.Client;
+using InventoryClient::nShop.Inventory.Client;
 
 namespace nShop.Inventory.IntegrationTests;
 
 [Collection(PostgreSqlCollection.Name)]
-public sealed class InventoryClientIntegrationTests(PostgreSqlFixture fixture)
+public sealed class InventoryClientIntegrationTests
 {
     [Fact]
     public void ClientRegistrationProvidesGeneratedServiceClient()
@@ -24,37 +21,5 @@ public sealed class InventoryClientIntegrationTests(PostgreSqlFixture fixture)
 
         Assert.NotNull(clientType);
         Assert.NotNull(provider.GetRequiredService(clientType));
-    }
-
-    [Fact]
-    public async Task ClientInterceptorForwardsBearerTokenIntoGrpcTenantContext()
-    {
-        var tenantId = Guid.NewGuid();
-        var warehouseId = Guid.NewGuid();
-        var variantId = Guid.NewGuid();
-        var apiTests = new InventoryGrpcTests(fixture);
-        using var factory = apiTests.CreateFactory();
-        using var channel = InventoryGrpcTests.CreateChannel(factory);
-        var directClient = new InventoryService.InventoryServiceClient(channel);
-        await directClient.ReceiveStockAsync(new ReceiveStockRequest
-        {
-            WarehouseId = warehouseId.ToString(),
-            VariantId = variantId.ToString(),
-            Quantity = "6",
-            IdempotencyKey = Guid.NewGuid().ToString()
-        }, headers: InventoryGrpcTests.Authenticated(tenantId));
-
-        var httpContext = new DefaultHttpContext();
-        httpContext.Request.Headers.Authorization = $"Bearer {tenantId}";
-        var accessor = new HttpContextAccessor { HttpContext = httpContext };
-        var authenticatedClient = new InventoryService.InventoryServiceClient(
-            channel.CreateCallInvoker().Intercept(new InventoryBearerTokenInterceptor(accessor)));
-        var balance = await authenticatedClient.GetStockBalanceAsync(new GetStockBalanceRequest
-        {
-            WarehouseId = warehouseId.ToString(),
-            VariantId = variantId.ToString()
-        });
-
-        Assert.Equal("6", balance.OnHandQuantity);
     }
 }
