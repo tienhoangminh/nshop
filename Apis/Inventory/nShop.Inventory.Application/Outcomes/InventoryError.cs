@@ -11,5 +11,8 @@ public enum InventoryError
     ReservationNotFound,
     InvalidReservationState,
     IdempotencyConflict,
-    InvalidTransfer
+    InvalidTransfer,
+    InvalidExecutionContext,
+    PermissionDenied,
+    AuthorizationUnavailable
 }

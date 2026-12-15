@@ -22,6 +22,7 @@ namespace nShop.Inventory.IntegrationTests;
 public sealed class TestOidcIssuer : IAsyncDisposable
 {
     public const string Audience = "inventory-api";
+    public const string DefaultSubject = "real-jwt-user";
 
     private const string SigningKeyId = "nshop-test-signing-key";
 
@@ -114,13 +115,24 @@ public sealed class TestOidcIssuer : IAsyncDisposable
         RSA? signingKey = null,
         DateTime? expires = null,
         DateTime? notBefore = null,
-        string? tenantClaim = null)
+        string? tenantClaim = null,
+        string? subject = DefaultSubject,
+        string? actorKind = "user")
     {
         var claims = new List<Claim>
         {
-            new(JwtRegisteredClaimNames.Sub, Guid.NewGuid().ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+
+        if (subject is not null)
+        {
+            claims.Add(new Claim(JwtRegisteredClaimNames.Sub, subject));
+        }
+
+        if (actorKind is not null)
+        {
+            claims.Add(new Claim("actor_kind", actorKind));
+        }
 
         if (tenantClaim is not null)
         {

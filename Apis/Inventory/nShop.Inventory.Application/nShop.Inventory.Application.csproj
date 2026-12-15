@@ -13,7 +13,12 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\..\nShop.Core\nShop.Core.csproj" />
+        <ProjectReference Include="..\..\..\nShop.Security.Abstractions\nShop.Security.Abstractions.csproj" />
         <ProjectReference Include="..\nShop.Inventory.Domain\nShop.Inventory.Domain.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="nShop.Inventory.UnitTests" />
     </ItemGroup>
 
 </Project>

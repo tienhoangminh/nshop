@@ -2,6 +2,7 @@ using System.Globalization;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using MediatR;
+using nShop.Inventory.Application.Authorization;
 using nShop.Inventory.Application.Commands;
 using nShop.Inventory.Application.Outcomes;
 using nShop.Inventory.Application.Queries;
@@ -163,6 +164,10 @@ public sealed class InventoryGrpcService(
         {
             throw;
         }
+        catch (InventoryAuthorizationException exception)
+        {
+            throw MapError(exception.Error);
+        }
         catch (Exception exception)
         {
             logger.LogError(exception, "Inventory gRPC operation failed");
@@ -183,8 +188,14 @@ public sealed class InventoryGrpcService(
     private static RpcException MapError(InventoryError? error) =>
         error switch
         {
+            InventoryError.InvalidExecutionContext =>
+                new RpcException(new Status(StatusCode.Unauthenticated, "Authentication context is invalid.")),
             InventoryError.InvalidTenantContext =>
                 new RpcException(new Status(StatusCode.PermissionDenied, "Tenant context is unavailable.")),
+            InventoryError.PermissionDenied =>
+                new RpcException(new Status(StatusCode.PermissionDenied, "Permission denied.")),
+            InventoryError.AuthorizationUnavailable =>
+                new RpcException(new Status(StatusCode.Unavailable, "Authorization is unavailable.")),
             InventoryError.InvalidQuantity or
                 InventoryError.InvalidReservationRequestId or
                 InventoryError.InvalidIdempotencyKey or

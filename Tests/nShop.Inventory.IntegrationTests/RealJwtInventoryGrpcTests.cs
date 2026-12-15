@@ -10,11 +10,14 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using nShop.Inventory.Api;
+using nShop.Inventory.Application.Authorization;
 using nShop.Inventory.Domain;
 using nShop.Inventory.Infrastructure.Publishing;
+using nShop.Security.Abstractions;
 using ClientApi = InventoryClient::nShop.Inventory.Api;
 using InventoryClient::nShop.Inventory.Client;
 
@@ -29,6 +32,14 @@ namespace nShop.Inventory.IntegrationTests;
 public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
     : IAsyncLifetime
 {
+    private const string ServiceSubject = "real-jwt-service";
+    private const string SystemSubject = "real-jwt-system";
+    private static readonly ActorIdentity UserActor =
+        new(ActorKind.User, TestOidcIssuer.DefaultSubject);
+    private static readonly ActorIdentity ServiceActor =
+        new(ActorKind.Service, ServiceSubject);
+    private static readonly ActorIdentity SystemActor =
+        new(ActorKind.System, SystemSubject);
     private TestOidcIssuer issuer = null!;
 
     public async Task InitializeAsync()
@@ -46,7 +57,11 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
     public async Task ValidSignedJwtAuthenticatesAndBusinessFlowExecutes()
     {
         var tenantId = Guid.NewGuid();
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive,
+            InventoryPermissions.BalanceRead));
+        var probe = factory.Probe;
 
         var jwtOptions = factory.Services
             .GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
@@ -81,6 +96,228 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
             headers: Bearer(issuer.CreateToken(tenantId)));
 
         Assert.Equal("4", balance.OnHandQuantity);
+        Assert.Equal(1, probe.HandlerInvocationCount);
+        Assert.Equal(1, probe.BeginTransactionCount);
+        Assert.Equal(1, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertSingleReceiveSideEffectsAsync(
+            fixture,
+            tenantId,
+            4);
+    }
+
+    [Fact]
+    public async Task ValidSignedJwtWithoutRequiredPermissionIsDeniedWithoutSideEffects()
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(
+                new ReceiveStockRequest
+                {
+                    WarehouseId = warehouseId.ToString(),
+                    VariantId = variantId.ToString(),
+                    Quantity = "1",
+                    IdempotencyKey = Guid.NewGuid().ToString()
+                },
+                headers: Bearer(issuer.CreateToken(tenantId))));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Permission denied.", exception.Status.Detail);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
+    }
+
+    [Fact]
+    public async Task ValidSignedJwtWithGrantForAnotherTenantIsDeniedWithoutSideEffects()
+    {
+        var grantedTenantId = Guid.NewGuid();
+        var operationTenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        using var factory = CreateFactory(Grants(
+            grantedTenantId,
+            InventoryPermissions.StockReceive));
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(
+                new ReceiveStockRequest
+                {
+                    WarehouseId = warehouseId.ToString(),
+                    VariantId = variantId.ToString(),
+                    Quantity = "1",
+                    IdempotencyKey = Guid.NewGuid().ToString()
+                },
+                headers: Bearer(issuer.CreateToken(operationTenantId))));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Permission denied.", exception.Status.Detail);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(
+            fixture,
+            operationTenantId);
+    }
+
+    [Fact]
+    public async Task ValidServiceJwtWithExplicitGrantExecutes()
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        using var factory = CreateFactory(Grants(
+            ServiceActor,
+            tenantId,
+            InventoryPermissions.StockReceive));
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var received = await client.ReceiveStockAsync(
+            new ReceiveStockRequest
+            {
+                WarehouseId = warehouseId.ToString(),
+                VariantId = variantId.ToString(),
+                Quantity = "4",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            },
+            headers: Bearer(issuer.CreateToken(
+                tenantId,
+                subject: ServiceSubject,
+                actorKind: "service")));
+
+        Assert.Equal("4", received.OnHandQuantity);
+        Assert.Equal(1, probe.HandlerInvocationCount);
+        Assert.Equal(1, probe.BeginTransactionCount);
+        Assert.Equal(1, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertSingleReceiveSideEffectsAsync(
+            fixture,
+            tenantId,
+            4);
+    }
+
+    [Fact]
+    public async Task SystemJwtIsDeniedBeforeResolverInvocation()
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        var resolver = new TestPermissionResolver(Grants(
+            SystemActor,
+            tenantId,
+            InventoryPermissions.StockReceive));
+        using var factory = CreateFactory(resolver);
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(
+                new ReceiveStockRequest
+                {
+                    WarehouseId = warehouseId.ToString(),
+                    VariantId = variantId.ToString(),
+                    Quantity = "1",
+                    IdempotencyKey = Guid.NewGuid().ToString()
+                },
+                headers: Bearer(issuer.CreateToken(
+                    tenantId,
+                    subject: SystemSubject,
+                    actorKind: "system"))));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Permission denied.", exception.Status.Detail);
+        Assert.Equal(0, resolver.CallCount);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
+    }
+
+    [Theory]
+    [InlineData(null, TestOidcIssuer.DefaultSubject)]
+    [InlineData("admin", TestOidcIssuer.DefaultSubject)]
+    [InlineData("user", null)]
+    [InlineData("user", "")]
+    public async Task InvalidActorClaimsFailClosedAsUnauthenticated(
+        string? actorKind,
+        string? subject)
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        var resolver = new TestPermissionResolver(Array.Empty<InventoryGrant>());
+        using var factory = CreateFactory(resolver);
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(
+                new ReceiveStockRequest
+                {
+                    WarehouseId = warehouseId.ToString(),
+                    VariantId = variantId.ToString(),
+                    Quantity = "1",
+                    IdempotencyKey = Guid.NewGuid().ToString()
+                },
+                headers: Bearer(issuer.CreateToken(
+                    tenantId,
+                    subject: subject,
+                    actorKind: actorKind))));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+        Assert.Equal("Authentication context is invalid.", exception.Status.Detail);
+        Assert.Equal(0, resolver.CallCount);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
+    }
+
+    [Fact]
+    public async Task ResolverUnavailableReturnsUnavailableWithoutSideEffects()
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        var resolver = new TestPermissionResolver(
+            Array.Empty<InventoryGrant>(),
+            unavailable: true);
+        using var factory = CreateFactory(resolver);
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(
+                new ReceiveStockRequest
+                {
+                    WarehouseId = warehouseId.ToString(),
+                    VariantId = variantId.ToString(),
+                    Quantity = "1",
+                    IdempotencyKey = Guid.NewGuid().ToString()
+                },
+                headers: Bearer(issuer.CreateToken(tenantId))));
+
+        Assert.Equal(StatusCode.Unavailable, exception.StatusCode);
+        Assert.Equal("Authorization is unavailable.", exception.Status.Detail);
+        Assert.Equal(1, resolver.CallCount);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
     }
 
     [Theory]
@@ -94,6 +331,7 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
         using var factory = CreateFactory();
+        var probe = factory.Probe;
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -122,11 +360,10 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
                 headers: Bearer(token)));
 
         Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
-
-        await using var verify = fixture.CreateDbContext(tenantId);
-        Assert.Empty(await verify.StockBalances.ToListAsync());
-        Assert.Empty(await verify.StockMovements.ToListAsync());
-        Assert.Empty(await verify.InventoryOperationRequests.ToListAsync());
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
     }
 
     [Theory]
@@ -140,6 +377,7 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         var variantId = Guid.NewGuid();
         await SeedBalance(tenantId, warehouseId, variantId, 7);
         using var factory = CreateFactory();
+        var probe = factory.Probe;
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -155,11 +393,16 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
                 headers: Bearer(issuer.CreateToken(tenantId: null, tenantClaim: tenantClaim))));
 
         Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Tenant context is unavailable.", exception.Status.Detail);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
 
         await using var verify = fixture.CreateDbContext(tenantId);
         Assert.Equal(7, (await verify.StockBalances.SingleAsync()).OnHandQuantity);
         Assert.Empty(await verify.StockMovements.ToListAsync());
         Assert.Empty(await verify.InventoryOperationRequests.ToListAsync());
+        await InventorySideEffectAssertions.AssertNoStockReceivedOutboxAsync(fixture, tenantId);
     }
 
     [Fact]
@@ -169,7 +412,10 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         var tenantB = Guid.NewGuid();
         var warehouseB = Guid.NewGuid();
         var variantB = Guid.NewGuid();
-        using var factory = CreateFactory();
+        var grants = Grants(tenantB, InventoryPermissions.StockReceive, InventoryPermissions.BalanceRead)
+            .Concat(Grants(tenantA, InventoryPermissions.BalanceRead))
+            .ToArray();
+        using var factory = CreateFactory(grants);
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -211,7 +457,13 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         var tenantB = Guid.NewGuid();
         var warehouseB = Guid.NewGuid();
         var variantB = Guid.NewGuid();
-        using var factory = CreateFactory();
+        var grants = Grants(
+                tenantB,
+                InventoryPermissions.StockReceive,
+                InventoryPermissions.ReservationReserve)
+            .Concat(Grants(tenantA, InventoryPermissions.ReservationFulfill))
+            .ToArray();
+        using var factory = CreateFactory(grants);
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -295,7 +547,10 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         var tenantId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive,
+            InventoryPermissions.BalanceRead));
         using var registered = new RegisteredInventoryClient(factory);
 
         var headers = Bearer(issuer.CreateToken(tenantId));
@@ -390,14 +645,31 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
         await dbContext.SaveChangesAsync();
     }
 
-    private RealJwtInventoryApiFactory CreateFactory()
+    private static InventoryGrant[] Grants(Guid tenantId, params string[] permissions) =>
+        Grants(UserActor, tenantId, permissions);
+
+    private static InventoryGrant[] Grants(
+        ActorIdentity actor,
+        Guid tenantId,
+        params string[] permissions) =>
+        permissions
+            .Select(permission => new InventoryGrant(actor, tenantId, permission))
+            .ToArray();
+
+    private RealJwtInventoryApiFactory CreateFactory(params InventoryGrant[] grants) =>
+        CreateFactory(new TestPermissionResolver(grants));
+
+    private RealJwtInventoryApiFactory CreateFactory(TestPermissionResolver resolver)
     {
         using (var context = fixture.CreateDbContext(Guid.NewGuid()))
         {
             context.Database.Migrate();
         }
 
-        return new RealJwtInventoryApiFactory(fixture.ConnectionString, issuer);
+        return new RealJwtInventoryApiFactory(
+            fixture.ConnectionString,
+            issuer,
+            resolver);
     }
 
     private static GrpcChannel CreateChannel(RealJwtInventoryApiFactory factory) =>
@@ -420,12 +692,17 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
     /// </summary>
     private sealed class RealJwtInventoryApiFactory(
         string connectionString,
-        TestOidcIssuer issuer)
+        TestOidcIssuer issuer,
+        IPermissionResolver permissionResolver)
         : WebApplicationFactory<Program>
     {
+        private readonly AuthorizationPipelineProbe probe = new();
+
+        public AuthorizationPipelineProbe Probe => probe;
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Production");
+            builder.UseEnvironment("IntegrationTest");
             builder.UseSetting("ConnectionStrings:inventory-db", connectionString);
             builder.UseSetting("ConnectionStrings:event-bus", "localhost:9092");
             builder.UseSetting("Authentication:Authority", issuer.Authority);
@@ -441,6 +718,11 @@ public sealed class RealJwtInventoryGrpcTests(PostgreSqlFixture fixture)
                 {
                     services.Remove(descriptor);
                 }
+
+                services.AddAuthorizationPipelineProbe(probe);
+
+                services.RemoveAll<IPermissionResolver>();
+                services.AddSingleton(permissionResolver);
 
                 // Configure (not PostConfigure) so the backchannel handler is assigned before
                 // JwtBearerPostConfigureOptions creates the metadata ConfigurationManager.

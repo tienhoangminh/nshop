@@ -4,6 +4,7 @@ using nShop.Inventory.Api;
 using OpenTelemetry.Metrics;
 using nShop.Inventory.Application;
 using nShop.Inventory.Application.Abstractions;
+using nShop.Inventory.Api.Authorization;
 using nShop.Inventory.Api.Tenancy;
 using nShop.Inventory.Infrastructure;
 using nShop.Inventory.Infrastructure.Publishing;
@@ -33,6 +34,7 @@ if (!string.IsNullOrWhiteSpace(authority) &&
 }
 
 builder.Services.AddApplication();
+builder.Services.AddInventoryAuthorization(builder.Environment);
 builder.Services.AddGrpc();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -56,6 +58,7 @@ builder.Services.AddOpenTelemetry()
     .WithMetrics(metrics => metrics.AddMeter(OutboxMetrics.MeterName));
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IInventoryTenantContext, HttpInventoryTenantContext>();
+builder.Services.AddScoped<IInventoryActorContext, HttpInventoryActorContext>();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 var app = builder.Build();

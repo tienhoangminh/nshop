@@ -11,26 +11,36 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using nShop.Inventory.Api;
+using nShop.Inventory.Application.Authorization;
 using nShop.Inventory.Infrastructure.Persistence;
 using nShop.Inventory.Infrastructure.Publishing;
+using nShop.Security.Abstractions;
 
 namespace nShop.Inventory.IntegrationTests;
 
 [Collection(PostgreSqlCollection.Name)]
 public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
 {
+    private static readonly ActorIdentity TestUser =
+        new(ActorKind.User, "integration-test-user");
     [Fact]
     public async Task ReceiveReserveReleaseAndReadBalanceUsePostgresAndTenantClaim()
     {
         var tenantId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive,
+            InventoryPermissions.ReservationReserve,
+            InventoryPermissions.ReservationRelease,
+            InventoryPermissions.BalanceRead));
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -74,7 +84,13 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
         var reservationRequestId = Guid.NewGuid();
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive,
+            InventoryPermissions.ReservationReserve,
+            InventoryPermissions.ReservationRead,
+            InventoryPermissions.ReservationFulfill,
+            InventoryPermissions.BalanceRead));
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
         var headers = Authenticated(tenantId);
@@ -118,7 +134,10 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         var tenantId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive,
+            InventoryPermissions.ReservationReserve));
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -143,7 +162,13 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         var destinationWarehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
         var headers = Authenticated(tenantId);
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive,
+            InventoryPermissions.StockReturn,
+            InventoryPermissions.StockAdjust,
+            InventoryPermissions.StockTransfer,
+            InventoryPermissions.BalanceRead));
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
 
@@ -207,7 +232,9 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
         var key = Guid.NewGuid();
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive));
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
         var request = new ReceiveStockRequest
@@ -239,7 +266,10 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         var otherTenantId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var variantId = Guid.NewGuid();
-        using var factory = CreateFactory();
+        var grants = Grants(tenantId, InventoryPermissions.StockReceive)
+            .Concat(Grants(otherTenantId, InventoryPermissions.BalanceRead))
+            .ToArray();
+        using var factory = CreateFactory(grants);
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
         await ReceiveAsync(client, tenantId, warehouseId, variantId, "4");
@@ -291,7 +321,8 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
     [Fact]
     public async Task CancellationTokenCancelsGrpcCall()
     {
-        using var factory = CreateFactory();
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory(Grants(tenantId, InventoryPermissions.BalanceRead));
         using var channel = CreateChannel(factory);
         var client = new InventoryService.InventoryServiceClient(channel);
         using var cancellation = new CancellationTokenSource();
@@ -302,8 +333,291 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
             {
                 WarehouseId = Guid.NewGuid().ToString(),
                 VariantId = Guid.NewGuid().ToString()
-            }, headers: Authenticated(Guid.NewGuid()), cancellationToken: cancellation.Token));
+            }, headers: Authenticated(tenantId), cancellationToken: cancellation.Token));
         Assert.Equal(StatusCode.Cancelled, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task MissingActorKindIsUnauthenticated()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId, actorKind: null)));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+        Assert.Equal("Authentication context is invalid.", exception.Status.Detail);
+    }
+
+    [Fact]
+    public async Task UnknownActorKindIsUnauthenticated()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId, actorKind: "admin")));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task DuplicateActorKindIsUnauthenticated()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId, duplicateActorKind: true)));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task MissingSubjectIsUnauthenticated()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId, subject: null)));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task DuplicateSubjectIsUnauthenticated()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId, duplicateSubject: true)));
+
+        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task MissingTenantIsPermissionDenied()
+    {
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(null)));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Tenant context is unavailable.", exception.Status.Detail);
+    }
+
+    [Fact]
+    public async Task EmptyTenantIsPermissionDenied()
+    {
+        using var factory = CreateFactory();
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.GetStockBalanceAsync(new GetStockBalanceRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString()
+            }, headers: Authenticated(Guid.Empty)));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Tenant context is unavailable.", exception.Status.Detail);
+    }
+
+    [Fact]
+    public async Task MissingPermissionIsDeniedBeforeSideEffects()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory();
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(new ReceiveStockRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString(),
+                Quantity = "1",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId)));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Permission denied.", exception.Status.Detail);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
+    }
+
+    [Fact]
+    public async Task GrantForAnotherTenantIsDeniedBeforeSideEffects()
+    {
+        var grantedTenantId = Guid.NewGuid();
+        var operationTenantId = Guid.NewGuid();
+        using var factory = CreateFactory(Grants(
+            grantedTenantId,
+            InventoryPermissions.StockReceive));
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(new ReceiveStockRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString(),
+                Quantity = "1",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            }, headers: Authenticated(operationTenantId)));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Permission denied.", exception.Status.Detail);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(
+            fixture,
+            operationTenantId);
+    }
+
+    [Fact]
+    public async Task SystemActorIsDeniedBeforeSideEffects()
+    {
+        var tenantId = Guid.NewGuid();
+        var systemActor = new ActorIdentity(ActorKind.System, "integration-test-system");
+        using var factory = CreateFactory(Grants(
+            systemActor,
+            tenantId,
+            InventoryPermissions.StockReceive));
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(new ReceiveStockRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString(),
+                Quantity = "1",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            }, headers: Authenticated(
+                tenantId,
+                actorKind: "system",
+                subject: "integration-test-system")));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Permission denied.", exception.Status.Detail);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
+    }
+
+    [Fact]
+    public async Task ServiceActorWithExplicitGrantCanPerformOperation()
+    {
+        var tenantId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
+        var serviceActor = new ActorIdentity(ActorKind.Service, "integration-test-service");
+        using var factory = CreateFactory(Grants(
+            serviceActor,
+            tenantId,
+            InventoryPermissions.StockReceive));
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var received = await client.ReceiveStockAsync(new ReceiveStockRequest
+        {
+            WarehouseId = warehouseId.ToString(),
+            VariantId = variantId.ToString(),
+            Quantity = "4",
+            IdempotencyKey = Guid.NewGuid().ToString()
+        }, headers: Authenticated(
+            tenantId,
+            actorKind: "service",
+            subject: "integration-test-service"));
+
+        Assert.Equal("4", received.OnHandQuantity);
+        Assert.Equal(1, probe.HandlerInvocationCount);
+        Assert.Equal(1, probe.BeginTransactionCount);
+        Assert.Equal(1, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertSingleReceiveSideEffectsAsync(
+            fixture,
+            tenantId,
+            4);
+    }
+
+    [Fact]
+    public async Task UnexpectedHandlerExceptionMapsToInternalWithoutLeakingDetails()
+    {
+        var tenantId = Guid.NewGuid();
+        using var factory = CreateFactory(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive));
+        factory.Probe.ThrowUnexpectedHandlerException = true;
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(new ReceiveStockRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString(),
+                Quantity = "1",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            }, headers: Authenticated(tenantId)));
+
+        Assert.Equal(StatusCode.Internal, exception.StatusCode);
+        Assert.Equal("Inventory operation failed.", exception.Status.Detail);
+        Assert.DoesNotContain("sensitive", exception.Status.Detail);
+        Assert.Equal(1, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
     }
 
     [Fact]
@@ -381,11 +695,43 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public void DevelopmentStartupFailsWithMultiplePermissionResolvers()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            additionalPermissionResolver: new DevelopmentPermissionResolver(
+                Array.Empty<InventoryGrant>()));
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization requires exactly one IPermissionResolver for environment 'Development'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void DevelopmentStartupFailsWithInvalidAuthorizationOptions()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authorizationOptions: new InventoryAuthorizationOptions
+            {
+                Timeout = TimeSpan.Zero
+            });
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization timeout must be greater than zero.",
+            exception.ToString());
+    }
+
+    [Fact]
     public void ValidJwtConfigurationExplicitlySetsTokenValidationOptions()
     {
         using var factory = new InventoryApiFactory(
             fixture.ConnectionString,
-            production: true,
+            production: false,
             authority: "https://identity.example.test",
             audience: "inventory-api");
         using var _ = factory.CreateClient();
@@ -407,6 +753,172 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         Assert.Equal(TimeSpan.FromMinutes(5), parameters.ClockSkew);
     }
 
+    [Fact]
+    public void ProductionStartupFailsWithoutPermissionResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            authority: "https://identity.example.test",
+            audience: "inventory-api");
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization requires exactly one IPermissionResolver for environment 'Production'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void ProductionStartupRejectsDevelopmentResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            grants: Array.Empty<InventoryGrant>());
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization authority 'Development' is not accepted in environment 'Production'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void StagingStartupFailsWithoutTrustedResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "Staging");
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization requires exactly one IPermissionResolver for environment 'Other'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void StagingStartupRejectsDevelopmentResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "Staging",
+            grants: Array.Empty<InventoryGrant>());
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization authority 'Development' is not accepted in environment 'Other'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void IntegrationTestStartupRejectsDevelopmentResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "IntegrationTest",
+            grants: Array.Empty<InventoryGrant>());
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization authority 'Development' is not accepted in environment 'IntegrationTest'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void IntegrationTestStartupAcceptsTestResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "IntegrationTest",
+            permissionResolver: new TestPermissionResolver(Array.Empty<InventoryGrant>()));
+
+        using var client = factory.CreateClient();
+
+        Assert.NotNull(client);
+        var resolver = factory.Services.GetRequiredService<IPermissionResolver>();
+        Assert.Equal(AuthorizationAuthorityKind.Test, resolver.AuthorityKind);
+    }
+
+    [Fact]
+    public void IntegrationTestStartupFailsWithoutPermissionResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "IntegrationTest");
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization requires exactly one IPermissionResolver for environment 'IntegrationTest'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void ProductionStartupRejectsTestResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            production: true,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            permissionResolver: new TestPermissionResolver(Array.Empty<InventoryGrant>()));
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization authority 'Test' is not accepted in environment 'Production'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void StagingStartupRejectsTestResolver()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "Staging",
+            permissionResolver: new TestPermissionResolver(Array.Empty<InventoryGrant>()));
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Inventory authorization authority 'Test' is not accepted in environment 'Other'.",
+            exception.ToString());
+    }
+
+    [Fact]
+    public void UnknownEnvironmentFailsStartup()
+    {
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            authority: "https://identity.example.test",
+            audience: "inventory-api",
+            environment: "Unknown");
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Host environment 'Unknown' is not supported for inventory authorization.",
+            exception.ToString());
+    }
+
     private async Task ReceiveAsync(
         InventoryService.InventoryServiceClient client,
         Guid tenantId,
@@ -423,15 +935,28 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         }, headers: Authenticated(tenantId));
     }
 
-    internal InventoryApiFactory CreateFactory()
+    internal InventoryApiFactory CreateFactory(params InventoryGrant[] grants)
     {
         using (var context = fixture.CreateDbContext(Guid.NewGuid()))
         {
             context.Database.Migrate();
         }
 
-        return new InventoryApiFactory(fixture.ConnectionString);
+        return new InventoryApiFactory(
+            fixture.ConnectionString,
+            grants: grants.Length == 0 ? null : grants);
     }
+
+    private static InventoryGrant[] Grants(Guid tenantId, params string[] permissions) =>
+        Grants(TestUser, tenantId, permissions);
+
+    private static InventoryGrant[] Grants(
+        ActorIdentity actor,
+        Guid tenantId,
+        params string[] permissions) =>
+        permissions
+            .Select(permission => new InventoryGrant(actor, tenantId, permission))
+            .ToArray();
 
     internal static GrpcChannel CreateChannel(InventoryApiFactory factory) =>
         GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
@@ -439,21 +964,74 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
             HttpHandler = factory.Server.CreateHandler()
         });
 
-    internal static Metadata Authenticated(Guid tenantId) =>
-    [
-        new Metadata.Entry("x-test-authenticated", "true"),
-        new Metadata.Entry("x-test-tenant", tenantId.ToString())
-    ];
+    internal static Metadata Authenticated(
+        Guid? tenantId,
+        string? actorKind = "user",
+        string? subject = "integration-test-user",
+        bool duplicateActorKind = false,
+        bool duplicateSubject = false)
+    {
+        var headers = new Metadata
+        {
+            new Metadata.Entry("x-test-authenticated", "true")
+        };
+
+        if (tenantId.HasValue)
+        {
+            headers.Add(new Metadata.Entry("x-test-tenant", tenantId.Value.ToString()));
+        }
+
+        if (actorKind is null)
+        {
+            headers.Add(new Metadata.Entry("x-test-actor-kind", "__omit__"));
+        }
+        else if (duplicateActorKind)
+        {
+            headers.Add(new Metadata.Entry("x-test-actor-kind", "__duplicate__"));
+        }
+        else
+        {
+            headers.Add(new Metadata.Entry("x-test-actor-kind", actorKind));
+        }
+
+        if (subject is null)
+        {
+            headers.Add(new Metadata.Entry("x-test-subject", "__omit__"));
+        }
+        else if (duplicateSubject)
+        {
+            headers.Add(new Metadata.Entry("x-test-subject", "__duplicate__"));
+        }
+        else
+        {
+            headers.Add(new Metadata.Entry("x-test-subject", subject));
+        }
+
+        return headers;
+    }
 
     internal sealed class InventoryApiFactory(
         string connectionString,
         bool production = false,
         string? authority = null,
-        string? audience = null) : WebApplicationFactory<Program>
+        string? audience = null,
+        IEnumerable<InventoryGrant>? grants = null,
+        string? environment = null,
+        IPermissionResolver? permissionResolver = null,
+        IPermissionResolver? additionalPermissionResolver = null,
+        InventoryAuthorizationOptions? authorizationOptions = null) : WebApplicationFactory<Program>
     {
+        private readonly AuthorizationPipelineProbe probe = new();
+
+        public AuthorizationPipelineProbe Probe => probe;
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            if (production)
+            if (environment is not null)
+            {
+                builder.UseEnvironment(environment);
+            }
+            else if (production)
             {
                 builder.UseEnvironment("Production");
             }
@@ -481,6 +1059,31 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
                     services.Remove(descriptor);
                 }
 
+                services.AddAuthorizationPipelineProbe(probe);
+
+                if (authorizationOptions is not null)
+                {
+                    services.RemoveAll<InventoryAuthorizationOptions>();
+                    services.AddSingleton(authorizationOptions);
+                }
+
+                if (permissionResolver is not null)
+                {
+                    services.RemoveAll<IPermissionResolver>();
+                    services.AddSingleton(permissionResolver);
+                }
+                else if (grants is not null)
+                {
+                    services.RemoveAll<IPermissionResolver>();
+                    services.AddSingleton<IPermissionResolver>(
+                        new DevelopmentPermissionResolver(grants));
+                }
+
+                if (additionalPermissionResolver is not null)
+                {
+                    services.AddSingleton(additionalPermissionResolver);
+                }
+
                 services.AddAuthentication("InventoryTest")
                     .AddScheme<AuthenticationSchemeOptions, InventoryTestAuthenticationHandler>(
                         "InventoryTest",
@@ -506,10 +1109,42 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
-            var claims = new List<Claim>
+            var claims = new List<Claim>();
+
+            var actorKindHeader = Request.Headers["X-Test-Actor-Kind"].ToString();
+            if (!string.Equals(actorKindHeader, "__omit__", StringComparison.Ordinal))
             {
-                new(ClaimTypes.NameIdentifier, "integration-test-user")
-            };
+                if (string.Equals(actorKindHeader, "__duplicate__", StringComparison.Ordinal))
+                {
+                    claims.Add(new Claim("actor_kind", "user"));
+                    claims.Add(new Claim("actor_kind", "service"));
+                }
+                else
+                {
+                    var actorKind = string.IsNullOrEmpty(actorKindHeader)
+                        ? "user"
+                        : actorKindHeader;
+                    claims.Add(new Claim("actor_kind", actorKind));
+                }
+            }
+
+            var subjectHeader = Request.Headers["X-Test-Subject"].ToString();
+            if (!string.Equals(subjectHeader, "__omit__", StringComparison.Ordinal))
+            {
+                if (string.Equals(subjectHeader, "__duplicate__", StringComparison.Ordinal))
+                {
+                    claims.Add(new Claim(ClaimTypes.NameIdentifier, "integration-test-user"));
+                    claims.Add(new Claim(ClaimTypes.NameIdentifier, "integration-test-user-2"));
+                }
+                else
+                {
+                    var subject = string.IsNullOrEmpty(subjectHeader)
+                        ? "integration-test-user"
+                        : subjectHeader;
+                    claims.Add(new Claim(ClaimTypes.NameIdentifier, subject));
+                }
+            }
+
             if (Request.Headers.TryGetValue("X-Test-Tenant", out var tenantClaim))
             {
                 claims.Add(new Claim("tenant_id", tenantClaim.ToString()));
