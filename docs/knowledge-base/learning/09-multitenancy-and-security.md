@@ -2,7 +2,7 @@
 
 > **Topic:** How tenant identity is established, propagated, and enforced, and where it is not · **Difficulty:** Intermediate · **Estimated study time:** 2–3 hours
 > **Components:** Inventory API (JWT, actor/tenant context, MediatR authorization behavior, `InventoryDbContext`), credential-neutral Inventory client, Catalog API and read paths, AppHost and Aspire resources, `nShop.Security.Abstractions`, `nShop.Tenancy.Abstractions`
-> **Last verified:** 2026-12-15 · **Status:** Verified for A4-4B implementation (commit `aeb0c340`). Inventory UnitTests 184/184 and IntegrationTests 145/145 passed on 2026-12-15. Production operation authorization remains blocked.
+> **Last verified:** 2026-12-15 · **Status:** Verified for A4-4B implementation (commit `aeb0c340`) and tenant-claim uniqueness hardening (commit `503bd05`). Latest accepted A4 verification: Inventory UnitTests 184/184 and IntegrationTests 162/162; historical A4-4B run: 184/184 and 145/145. Production operation authorization remains blocked.
 > **Related:** [AI cross-cutting](../ai/cross-cutting.md#security-and-tenancy) (summary table) · [AI inventory](../ai/services/inventory.md#security-and-tenancy) · [Topic 06](./06-concurrency-control.md) (tenant-scoped locks) · [Topic 07](./07-idempotent-apis.md) (tenant-scoped idempotency keys) · [Learning index](./README.md)
 
 ---
@@ -33,7 +33,7 @@ The two bounded contexts take opposite positions:
 | --- | --- | --- |
 | Authentication | JWT bearer: issuer, audience, signing key, lifetime, signed tokens, and expiry required (`Apis/Inventory/nShop.Inventory.Api/Program.cs`) | **None.** No authentication middleware and no `RequireAuthorization` (`Apis/Catalog/nShop.Catalog.Api/Program.cs`) |
 | Authorization | Authentication plus A4-4B operation permissions: nine exact request→permission mappings enforced by outermost MediatR `AuthorizationBehavior` (`Apis/Inventory/nShop.Inventory.Application/Authorization/AuthorizationBehavior.cs`, `InventoryRequestAuthorizationMap.cs`) | None |
-| Tenant source | `tenant_id` claim only (`Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs`); actor requires one canonical `actor_kind` and one mapped subject (`HttpInventoryActorContext.cs`) | Request body, on create only (`Apis/Catalog/nShop.Catalog.Api/CatalogApi.Product.cs`, `CatalogApi.Category.cs`) |
+| Tenant source | `tenant_id` claim only (`Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs`); requires exactly one strict canonical non-zero GUID claim; actor requires one canonical `actor_kind` and one mapped subject (`HttpInventoryActorContext.cs`) | Request body, on create only (`Apis/Catalog/nShop.Catalog.Api/CatalogApi.Product.cs`, `CatalogApi.Category.cs`) |
 | Enforcement | Operation permission plus tenant defense layers (§2.2) | None on any read, update, publish, or search path (§2.4) |
 
 **Observed.** The Inventory README states the contract explicitly: tenant identity is never accepted in a request
@@ -105,8 +105,7 @@ flowchart LR
 - **Error mapping hides internals.** Unknown exceptions become `Internal` with a generic message, and validation errors
   return only enum names (`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:166-171`).
 
-**Tests (2026-12-15, A4-4B):** `nShop.Inventory.UnitTests` 184/184 and `nShop.Inventory.IntegrationTests` 145/145
-passed (including the Docker/Testcontainers suite). The fake-auth `InventoryGrpcTests` use the header-driven
+**Tests (2026-12-15):** latest accepted A4 closure evidence after tenant-claim uniqueness hardening (commit `503bd05`) is `nShop.Inventory.UnitTests` 184/184 and `nShop.Inventory.IntegrationTests` 162/162 passed (including the Docker/Testcontainers suite). Historical A4-4B run (commit `aeb0c340`): UnitTests 184/184 and IntegrationTests 145/145 passed. The fake-auth `InventoryGrpcTests` use the header-driven
 `InventoryTestAuthenticationHandler`; the separate `RealJwtInventoryGrpcTests` exercise the real JwtBearer pipeline
 against a local HTTPS OIDC issuer and cover signature/issuer/audience/lifetime failures, deterministic `sub` mapping,
 missing/unknown actor claims, missing/invalid tenant, permission denial, unavailable resolver, System denial, and
@@ -144,8 +143,8 @@ requires exactly one `IPermissionResolver`, a matching `AuthorizationAuthorityKi
 `AuthorizationAuthorityPolicy`, and valid timeout/max-attempt options. `DevelopmentPermissionResolver` is registered
 only in Development; `TestPermissionResolver` exists only in test infrastructure; no Trusted resolver is implemented.
 Production and Staging/Other fail startup with no resolver, a Development resolver, or a Test resolver. Missing,
-multiple, and invalid-option configurations also fail. Startup validation tests and the full suite passed on
-2026-12-15; Production authorization is intentionally not operational.
+multiple, and invalid-option configurations also fail. Startup validation tests and the latest accepted full suite
+(184/184 unit, 162/162 integration) passed on 2026-12-15; Production authorization is intentionally not operational.
 
 **Other development-only weakenings (Observed):**
 
@@ -192,8 +191,7 @@ exact CLR `IRequest` type through `InventoryRequestAuthorizationMap` to one of n
 
 - Actor identity comes from authenticated `HttpContext.User` via `IInventoryActorContext`: exactly one canonical
   `actor_kind` (`user`, `service`, `system`) and exactly one non-empty mapped subject claim.
-- User/Service require a non-empty tenant from the validated `tenant_id` claim; System actors are denied before
-  permission resolution.
+- User/Service require exactly one strict canonical non-zero `tenant_id` claim; missing, duplicate, malformed, zero, or whitespace-padded claims fail as `InvalidTenantContext`. System actors are denied before permission resolution.
 - Grants are exact `ActorIdentity + TenantId + Permission` tuples. Empty valid grants produce `PermissionDenied`;
   missing/invalid/unverifiable authorization information, resolver failures, and timeouts fail closed as `AuthorizationUnavailable`.
 - `RequireAuthorization()` still enforces authentication at the gRPC endpoint; Application authorization is
@@ -342,7 +340,7 @@ session variable per transaction, which interacts with connection pooling).
 | --- | --- | --- |
 | No token / invalid signed token to Inventory | `Unauthenticated` | Test-confirmed (fake-auth + RealJwt) |
 | Missing/unknown/duplicate `actor_kind` or missing/invalid subject | `Unauthenticated` | Test-confirmed |
-| Token without `tenant_id` / invalid or empty tenant | `PermissionDenied` | Test-confirmed |
+| Token without `tenant_id` or with invalid, duplicate, malformed, empty, or zero tenant claim | `PermissionDenied` | Test-confirmed |
 | Valid actor without the operation permission | `PermissionDenied` | Test-confirmed |
 | Resolver unavailable or timeout | `Unavailable` | Test-confirmed (unavailable resolver; unit timeout) |
 | System actor on a tenant operation | `PermissionDenied`; resolver not called | Test-confirmed |

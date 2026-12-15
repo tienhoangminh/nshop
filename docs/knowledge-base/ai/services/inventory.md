@@ -1,6 +1,6 @@
 # Inventory Service
 
-> Topic: Stock balances, reservations, movements, idempotency, outbox, operation authorization · Components: `nShop.Inventory.{Api,Application,Domain,Infrastructure,Client}` · Last verified: 2026-12-15 (A4-4B authorization update) · Status: Verified
+> Topic: Stock balances, reservations, movements, idempotency, outbox, operation authorization · Components: `nShop.Inventory.{Api,Application,Domain,Infrastructure,Client}` · Last verified: 2026-12-15 (A4 authorization closure cleanup) · Status: Verified
 > Related: [ConcurrencyStrategy.md](../../../../Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md) (authoritative design note), [Inventory README](../../../../Apis/Inventory/nShop.Inventory.Api/README.md) (API contract and authentication), [data-stores](../data-stores.md), [messaging-map](../messaging-map.md)
 
 ## Responsibility and boundaries
@@ -140,13 +140,13 @@ Deep dive: [learning Topic 05](../../learning/05-transactional-outbox.md).
 ## Security and tenancy
 
 - JWT bearer authentication is configured. Outside Development, `Authentication:Authority` (HTTPS) and `Authentication:Audience` are required (`Apis/Inventory/nShop.Inventory.Api/Program.cs`). Real JWT tests use a local HTTPS OIDC issuer and the actual JwtBearer pipeline.
-- The tenant is taken **only** from the validated `tenant_id` claim; it is `Guid.Empty` when missing/invalid (`HttpInventoryTenantContext.cs`). Request payloads cannot supply or override tenant identity.
+- The tenant is taken **only** from the validated `tenant_id` claim; `HttpInventoryTenantContext` requires exactly one strict canonical 36-character hyphenated `D` GUID and returns `Guid.Empty` for missing, invalid, duplicate, whitespace-padded, or zero claims. Request payloads cannot supply or override tenant identity.
 - Actor identity (`HttpInventoryActorContext.cs`) requires one explicit canonical `actor_kind` (`user`, `service`, `system`) and one non-empty mapped subject claim; missing, duplicate, unknown, or invalid identity fails closed as `Unauthenticated`.
 - A4-4B operation authorization is enforced by outermost MediatR `AuthorizationBehavior` for all nine RPCs (mapping in the RPC table above). Unmapped requests fail closed. Grants require exact `ActorIdentity + TenantId + Permission`; empty grants are `PermissionDenied`, unavailable/invalid authority is `AuthorizationUnavailable` (`Unavailable`). User/Service require a tenant; System is denied before permission resolution.
 - `RequireAuthorization()` still requires authentication at the gRPC endpoint. No roles, wildcards, caller bypass flags, technical-internal privileged requests, nested privileged `Send`, or notification bypasses exist.
 - Environment/authority startup policy: Development→Development resolver only; IntegrationTest→test-only Test resolver; Production/Staging→Trusted required. No Trusted resolver exists, so Production and Staging/Other fail startup; Development/Test resolvers in Production fail. Missing/multiple resolvers and invalid options fail startup. Production operation authorization is **not operational**. Production blockers: AD-07, AD-11, AD-14, AD-15. Deferred capabilities: AD-12/AD-13 (resource-level authorization and service-to-tenant registry; workflows requiring ownership/assignment or service-to-tenant mapping cannot safely operate without them) and AD-10 (`TenantSystemExecutionContext`, needed only for tenant-scoped system workflows).
 - Handlers still reject an empty tenant; EF global query filters and `ValidateTrackedChanges` remain tenant defense layers. Denied/unavailable requests do not reach handlers, start transactions, or create stock/movement/outbox side effects.
-- Fake-auth integration tests use `InventoryTestAuthenticationHandler`; `RealJwtInventoryGrpcTests` separately cover real JWT validation/claims. Test evidence (2026-12-15): UnitTests 184/184, IntegrationTests 145/145.
+- Fake-auth integration tests use `InventoryTestAuthenticationHandler`; `RealJwtInventoryGrpcTests` separately cover real JWT validation/claims. Latest accepted A4 closure evidence after tenant uniqueness hardening (commit `503bd05`): UnitTests 184/184, IntegrationTests 162/162. Historical A4-4B run (commit `aeb0c340`): UnitTests 184/184, IntegrationTests 145/145.
 
 Deep dive: [learning Topic 09](../../learning/09-multitenancy-and-security.md).
 
@@ -172,8 +172,8 @@ call `Migrate`.
 | `.../StockOperationTests.cs` (22) | Idempotency replay and conflict, concurrent same-key requests, rollback, transfers | yes |
 | `.../OutboxPublisherTests.cs` (13) | Restart, retry, quarantine, lease fencing, duplicate after a crash | yes |
 | `.../InventoryPersistenceTests.cs` (14) | Tenant isolation, uniqueness, movement immutability | yes |
-| `.../InventoryGrpcTests.cs` (38) | Fake-auth end-to-end gRPC, operation permissions, invalid actor/tenant, startup fail-closed matrix, side-effect probes | yes |
-| `.../RealJwtInventoryGrpcTests.cs` (25) | Real signed-JWT pipeline, negative JWT cases, User/Service/System authorization, grants, unavailable resolver, cross-tenant isolation | yes |
+| `.../InventoryGrpcTests.cs` (46 cases; 39 methods) | Fake-auth end-to-end gRPC, operation permissions, invalid actor/tenant, startup fail-closed matrix, side-effect probes | yes |
+| `.../RealJwtInventoryGrpcTests.cs` (25 cases; 14 methods) | Real signed-JWT pipeline, negative JWT cases, User/Service/System authorization, grants, unavailable resolver, cross-tenant isolation | yes |
 | `.../InventoryClientIntegrationTests.cs` (1) | Credential-neutral typed client registration | yes |
 | `.../TestPermissionResolverTests.cs`, `TestAuthorityPolicyTests.cs` (17) | Test authority classification, exact grants, resolver failure/call count | no |
 
@@ -181,7 +181,7 @@ call `Migrate`.
 
 ## Known limitations
 
-KL-21, KL-22, KL-23, KL-24, KL-25, KL-26 (health endpoints), KL-27 (no consumer), KL-31 (no runtime migration), KL-37 (no retention), KL-38 (terminal quarantine). KL-45 is resolved for A4-4B Development/IntegrationTest operation authorization; Production activation and its authority/grant/revocation/audit blockers remain.
+KL-21, KL-22, KL-23, KL-24, KL-25, KL-26 (health endpoints), KL-27 (no consumer), KL-31 (no runtime migration), KL-37 (no retention), KL-38 (terminal quarantine). KL-45 is resolved for A4-4B Development/IntegrationTest operation authorization; Production activation and its authority/grant/revocation/audit blockers remain. See the V1 baseline's [Unresolved Items and Future Follow-ups](../../A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md#unresolved-items-and-future-follow-ups) for D/AD follow-ups and revisit conditions.
 
-Unit tests (`Tests/nShop.Inventory.UnitTests`): 184/184 passed on 2026-12-15. Inventory integration tests: 145/145 passed on 2026-12-15 (Docker available).
+Latest accepted A4 closure evidence (after commit `503bd05`): Unit tests (`Tests/nShop.Inventory.UnitTests`): 184/184 passed on 2026-12-15. Inventory integration tests: 162/162 passed on 2026-12-15. Historical A4-4B run (commit `aeb0c340`, before tenant uniqueness hardening): UnitTests 184/184 and IntegrationTests 145/145 passed.
 The Kafka and serialization boundary checks are in `docs/knowledge-base/tools/verification/topic-05-outbox/` (7/7).

@@ -1,6 +1,6 @@
 # Knowledge Base Progress
 
-> Topic: Progress tracker · Last updated: 2026-12-15 (A4-4B documentation update) · Current phase: **Phase 3 complete (all 12 learning topics Verified)**
+> Topic: Progress tracker · Last updated: 2026-12-15 (A4 closure documentation cleanup) · Current phase: **Phase 3 complete (all 12 learning topics Verified)**
 > Related: [README.md](./README.md), [ai/README.md](./ai/README.md), [learning/README.md](./learning/README.md), [RECONNAISSANCE.md](./RECONNAISSANCE.md)
 
 Statuses: Not Started · Investigating · Drafted · Verified · Needs Update
@@ -10,6 +10,8 @@ Statuses: Not Started · Investigating · Drafted · Verified · Needs Update
 Development/IntegrationTest scope; `nShop.Security.Abstractions` is wired into Inventory authorization; the client is
 credential-neutral. Production authorization remains blocked by AD-07/AD-11/AD-14/AD-15; AD-10/AD-12/AD-13 are
 deferred capabilities/workflow limitations. Historical Phase 3 findings below are retained as history.
+
+**A4 closure documentation cleanup (2026-12-15):** A4 is closed at intended implementation scope with **PASS WITH FOLLOW-UPS**; no additional implementation is mandatory for closure. Latest accepted verification after tenant-claim uniqueness hardening (commit `503bd05`): Inventory UnitTests 184/184 and IntegrationTests 162/162; the A4-4B 145/145 result remains historical. Decision statuses D-01–D-22 are unchanged: D-22 remains Pending, D-14/D-21 remain Proposed principles, D-03 remains model-neutral/Pending, and AD-07/AD-11/AD-14/AD-15 remain Production blockers. See the V1 baseline's [Unresolved Items and Future Follow-ups](./A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md#unresolved-items-and-future-follow-ups) and the [canonical decision register](./A4-3B-3.3-Decision-Register.md).
 
 ## Phase status
 
@@ -156,7 +158,9 @@ These are unresolved. Do not assume answers.
 | 2026-12-14 | Topic 10 harness (`tools/verification/topic-10-observability`) | 2/2 CONFIRMED (B1 with a real `NpgsqlException` against a closed port) |
 | 2026-12-14 | Vendor docs: EventStoreDB 23.10 server, .NET client v23.3, librdkafka 2.15.0 consumer configuration, Aspire.Confluent.Kafka 8.2.2 README | Used as External evidence (Topics 02, 03, 10) |
 | 2026-12-14 | `validate-kb.js` after Topic 12 | 0 errors, 590 citations; the first cited line of each new range was spot-checked, and ranges starting on blank lines were corrected |
-| 2026-12-15 | A4-4B documentation reconciliation; Inventory verification (`dotnet test` UnitTests and IntegrationTests, API/Integration builds) | UnitTests 184/184, IntegrationTests 145/145, builds 0 warnings/0 errors; Production remains blocked |
+| 2026-12-15 | A4-4B documentation reconciliation; Inventory verification (historical run at commit `aeb0c340`) | UnitTests 184/184, IntegrationTests 145/145, builds 0 warnings/0 errors; Production remains blocked |
+| 2026-12-15 | A4 closure audit accepted latest test evidence (after commit `503bd05`; not rerun by this documentation cleanup) | UnitTests 184/184, IntegrationTests 162/162; Production remains blocked |
+| 2026-12-15 | A4-Final-1 documentation consistency cleanup; `node docs/knowledge-base/tools/validate-kb.js` | 0 errors, 12 pre-existing warnings, 605 citations |
 
 ## Prioritized backlog
 
