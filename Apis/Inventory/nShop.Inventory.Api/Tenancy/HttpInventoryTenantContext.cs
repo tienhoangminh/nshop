@@ -16,9 +16,22 @@ public sealed class HttpInventoryTenantContext(IHttpContextAccessor httpContextA
                 return Guid.Empty;
             }
 
-            return Guid.TryParse(user.FindFirstValue("tenant_id"), out var tenantId)
-                ? tenantId
-                : Guid.Empty;
+            var tenantClaims = user.FindAll("tenant_id").ToArray();
+            if (tenantClaims.Length != 1)
+            {
+                return Guid.Empty;
+            }
+
+            var tenantClaim = tenantClaims[0].Value;
+            if (string.IsNullOrWhiteSpace(tenantClaim) ||
+                tenantClaim.Length != 36 ||
+                !Guid.TryParseExact(tenantClaim, "D", out var tenantId) ||
+                tenantId == Guid.Empty)
+            {
+                return Guid.Empty;
+            }
+
+            return tenantId;
         }
     }
 }

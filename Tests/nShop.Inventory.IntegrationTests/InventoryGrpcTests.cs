@@ -464,6 +464,65 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         Assert.Equal("Tenant context is unavailable.", exception.Status.Detail);
     }
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("empty")]
+    [InlineData("whitespace")]
+    [InlineData("zero")]
+    [InlineData("malformed")]
+    [InlineData("duplicate-identical")]
+    [InlineData("duplicate-conflicting")]
+    [InlineData("whitespace-padded")]
+    public async Task InvalidTenantClaimsAreRejectedBeforePermissionResolutionAndSideEffects(
+        string mode)
+    {
+        var tenantId = Guid.NewGuid();
+        var resolver = new CountingDevelopmentPermissionResolver(Grants(
+            tenantId,
+            InventoryPermissions.StockReceive));
+        using (var context = fixture.CreateDbContext(Guid.NewGuid()))
+        {
+            context.Database.Migrate();
+        }
+
+        using var factory = new InventoryApiFactory(
+            fixture.ConnectionString,
+            permissionResolver: resolver);
+        var probe = factory.Probe;
+        using var channel = CreateChannel(factory);
+        var client = new InventoryService.InventoryServiceClient(channel);
+
+        var headers = mode switch
+        {
+            "missing" => Authenticated(null),
+            "empty" => Authenticated(tenantId, tenantMode: "empty"),
+            "whitespace" => Authenticated(tenantId, tenantMode: "whitespace"),
+            "zero" => Authenticated(Guid.Empty),
+            "malformed" => Authenticated(tenantId, tenantMode: "malformed"),
+            "duplicate-identical" => Authenticated(tenantId, tenantMode: "duplicate-identical"),
+            "duplicate-conflicting" => Authenticated(tenantId, tenantMode: "duplicate-conflicting"),
+            "whitespace-padded" => Authenticated(tenantId, tenantMode: "whitespace-padded"),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        };
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.ReceiveStockAsync(new ReceiveStockRequest
+            {
+                WarehouseId = Guid.NewGuid().ToString(),
+                VariantId = Guid.NewGuid().ToString(),
+                Quantity = "1",
+                IdempotencyKey = Guid.NewGuid().ToString()
+            }, headers: headers));
+
+        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        Assert.Equal("Tenant context is unavailable.", exception.Status.Detail);
+        Assert.Equal(0, resolver.CallCount);
+        Assert.Equal(0, probe.HandlerInvocationCount);
+        Assert.Equal(0, probe.BeginTransactionCount);
+        Assert.Equal(0, probe.SaveChangesCount);
+        await InventorySideEffectAssertions.AssertNoReceiveSideEffectsAsync(fixture, tenantId);
+    }
+
     [Fact]
     public async Task MissingPermissionIsDeniedBeforeSideEffects()
     {
@@ -964,12 +1023,36 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
             HttpHandler = factory.Server.CreateHandler()
         });
 
+    private sealed class CountingDevelopmentPermissionResolver : IPermissionResolver
+    {
+        private readonly DevelopmentPermissionResolver _inner;
+
+        public CountingDevelopmentPermissionResolver(IEnumerable<InventoryGrant> grants)
+        {
+            _inner = new DevelopmentPermissionResolver(grants);
+        }
+
+        public int CallCount { get; private set; }
+
+        public AuthorizationAuthorityKind AuthorityKind => _inner.AuthorityKind;
+
+        public Task<PermissionResolution> ResolveAsync(
+            ActorIdentity actor,
+            Guid tenantId,
+            CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return _inner.ResolveAsync(actor, tenantId, cancellationToken);
+        }
+    }
+
     internal static Metadata Authenticated(
         Guid? tenantId,
         string? actorKind = "user",
         string? subject = "integration-test-user",
         bool duplicateActorKind = false,
-        bool duplicateSubject = false)
+        bool duplicateSubject = false,
+        string? tenantMode = null)
     {
         var headers = new Metadata
         {
@@ -979,6 +1062,11 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
         if (tenantId.HasValue)
         {
             headers.Add(new Metadata.Entry("x-test-tenant", tenantId.Value.ToString()));
+        }
+
+        if (tenantMode is not null)
+        {
+            headers.Add(new Metadata.Entry("x-test-tenant-mode", tenantMode));
         }
 
         if (actorKind is null)
@@ -1145,7 +1233,43 @@ public sealed class InventoryGrpcTests(PostgreSqlFixture fixture)
                 }
             }
 
-            if (Request.Headers.TryGetValue("X-Test-Tenant", out var tenantClaim))
+            var tenantMode = Request.Headers["X-Test-Tenant-Mode"].ToString();
+            if (string.Equals(tenantMode, "empty", StringComparison.Ordinal))
+            {
+                claims.Add(new Claim("tenant_id", string.Empty));
+            }
+            else if (string.Equals(tenantMode, "whitespace", StringComparison.Ordinal))
+            {
+                claims.Add(new Claim("tenant_id", "   "));
+            }
+            else if (string.Equals(tenantMode, "malformed", StringComparison.Ordinal))
+            {
+                claims.Add(new Claim("tenant_id", "not-a-guid"));
+            }
+            else if (string.Equals(tenantMode, "duplicate-identical", StringComparison.Ordinal))
+            {
+                var value = Request.Headers.TryGetValue("X-Test-Tenant", out var duplicateTenant)
+                    ? duplicateTenant.ToString()
+                    : Guid.Empty.ToString();
+                claims.Add(new Claim("tenant_id", value));
+                claims.Add(new Claim("tenant_id", value));
+            }
+            else if (string.Equals(tenantMode, "duplicate-conflicting", StringComparison.Ordinal))
+            {
+                var value = Request.Headers.TryGetValue("X-Test-Tenant", out var conflictingTenant)
+                    ? conflictingTenant.ToString()
+                    : Guid.Empty.ToString();
+                claims.Add(new Claim("tenant_id", value));
+                claims.Add(new Claim("tenant_id", Guid.NewGuid().ToString()));
+            }
+            else if (string.Equals(tenantMode, "whitespace-padded", StringComparison.Ordinal))
+            {
+                var value = Request.Headers.TryGetValue("X-Test-Tenant", out var paddedTenant)
+                    ? paddedTenant.ToString()
+                    : Guid.Empty.ToString();
+                claims.Add(new Claim("tenant_id", $" {value} "));
+            }
+            else if (Request.Headers.TryGetValue("X-Test-Tenant", out var tenantClaim))
             {
                 claims.Add(new Claim("tenant_id", tenantClaim.ToString()));
             }
