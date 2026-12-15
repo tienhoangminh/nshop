@@ -2,7 +2,7 @@
 
 > **Topic:** What happens when a client retries a command whose response was lost · **Difficulty:** Intermediate · **Estimated study time:** 2–3 hours
 > **Components:** Inventory handlers and `OperationRequestFingerprint`; Catalog command handlers and aggregates; the gRPC clients
-> **Last verified:** 2026-12-14 · **Status:** Verified (static; Inventory unit tests 58/58 run, including `OperationRequestFingerprintTests` and the handler replay tests). The concurrent duplicate tests are Test-asserted with Docker but were not run.
+> **Last verified:** 2026-12-14 (Batch 1 status/prerequisite clarification 2026-12-15) · **Status:** Verified for source review and recorded 2026-12-14 Phase 3 unit tests (`nShop.Inventory.UnitTests` 58/58 at that snapshot, including `OperationRequestFingerprintTests` and handler replay tests). Concurrent duplicate Docker/Testcontainers tests were **Test-asserted and not run in that session**; a later accepted A4 closure record (2026-12-15, commit `503bd05`) reports Inventory IntegrationTests 162/162 including Docker/Testcontainers, not rerun by Batch 1. Not learner mastery or production readiness.
 > **Related:** [Topic 05 §2.5](./05-transactional-outbox.md#25-idempotency-three-different-mechanisms) (Inventory mechanisms in depth) · [Topic 06](./06-concurrency-control.md) (the locks idempotency relies on) · [Topic 01 §2.3](./01-projection-idempotency-ordering-consistency.md#23-idempotency-comes-in-different-classes) (idempotency on the consumer side) · [Learning index](./README.md)
 
 ---
@@ -16,7 +16,10 @@
 4. Audit every RPC in nShop for retry safety, and understand the consequences where it is missing (new **KL-43**).
 5. Design idempotency-key retention and conflict semantics.
 
-**Prerequisites:** Topic 05 §2.5, Topic 06 §2.4.
+**Mandatory prerequisites:** [Topic 05 §2.5](./05-transactional-outbox.md#25-idempotency-three-different-mechanisms) and [Topic 06 §2.4](./06-concurrency-control.md#24-pessimistic-in-inventory-duration-contention-timeouts).
+
+**Recommended background:** client timeout/retry semantics and basic HTTP/gRPC idempotency concepts; this topic applies
+the mechanisms to nShop's Inventory/Catalog RPCs.
 
 ---
 

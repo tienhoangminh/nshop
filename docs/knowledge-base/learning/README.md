@@ -1,73 +1,118 @@
 # Engineering Learning Knowledge Base: Index
 
-> Topic: Learning navigation · Last verified: 2026-12-14 · Status: Verified. All 12 topics are complete.
-> Related: [AI Knowledge Base](../ai/README.md) ("where is it?") · [PROGRESS](../PROGRESS.md)
+> Topic: Learning navigation · Last verified: 2026-12-15 (Batch 1 integrity/learning-path reconciliation) · Status: Verified navigation; every topic's source/test/learner status is separate (see below).
+> Related: [Lộ trình học chính tiếng Việt](../vi/learning-roadmap.md) (primary Vietnamese curriculum) · [AI Knowledge Base](../ai/README.md) ("where is it?") · [PROGRESS](../PROGRESS.md)
+
+These English documents are preserved as **evidence dossiers/deep dives**. The primary learning entry, architecture map, roadmap and exercises are in [`../vi/README.md`](../vi/README.md).
 
 The AI knowledge base answers *where is it and how does it work*. This learning knowledge base answers *why it works
 this way, how good it is, and what you can learn from it*. Each topic uses the repository as a case study and labels
 every claim with one of the evidence labels below.
 
+### Status and evidence semantics
+
+Keep these dimensions separate; a single word such as “Verified” does not merge them:
+
+- **Document lifecycle:** Not Started / Investigating / Drafted / Verified / Needs Update describes documentation/source
+  review state only. It does **not** mean production readiness or that the learner has mastered the topic.
+- **Repository/source verification:** what was read directly in current source/configuration, with cited paths/lines.
+- **Test/runtime verification:** what was actually executed, with execution date/scope, or explicitly recorded as
+  not executed in that session. A test that exists/asserts behavior is not an executed test.
+- **Learner mastery:** not assessed by this KB. Exercises and self-assessments are formative; there are no learner
+  scores or mastery claims here.
+- **Decision status:** A4 decisions use Approved/Existing/Proposed/Pending/Deferred/Production blocker. Source
+  implementation, proposal and approval are distinct; pending/proposed/deferred decisions are not implemented facts.
+
+**Historical vs current evidence:** the 2026-12-14 Phase 3 records below are preserved as historical session evidence.
+A later accepted A4 closure record (2026-12-15, commit `503bd05`) reports Inventory UnitTests 184/184 and
+IntegrationTests 162/162 including Docker/Testcontainers; the preceding A4-4B record (commit `aeb0c340`) is historical
+145/145. Those later records were not rerun by Batch 1 and do not retroactively turn every older “not run in this
+session” statement into an individually verified claim.
+
+**Authoritative decision sources:** [A4 V1 baseline](../A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md)
+and [A4 decision register](../A4-3B-3.3-Decision-Register.md) are authoritative for Inventory authorization decision
+status within their stated scope. Preserve Pending/Proposed/Deferred statuses and Production blockers
+(AD-07/AD-11/AD-14/AD-15); do not turn proposed architecture into implemented architecture.
+
 ### Evidence labels (authoritative definition)
 
-| Label used in the documents | Phase 4 classification | Meaning and limits |
+| Label used in the documents | Classification | Meaning and limits |
 | --- | --- | --- |
-| **Runtime-confirmed** | Runtime Verified | Reproduced by an in-process harness in [`tools/verification`](../tools/verification/): production code with fakes for brokers, drivers, and network stores. It is **not** an integration test; it says nothing about real broker or database behavior. |
-| **Test-confirmed** | Runtime Verified | A repository test that was actually executed and passed here (non-Docker suites only, 2026-12-14). |
-| **Test-asserted** (Docker, not run) | Statically Verified | A Testcontainers test asserts the behavior, but it was **not executed** (Docker was unavailable). Evidence about the test, not a runtime result. |
+| **Runtime-confirmed** | Runtime Verified (harness scope) | Reproduced by an in-process harness in [`tools/verification`](../tools/verification/): production code with documented fakes for brokers, drivers, and network stores. It is **not** an integration test; it says nothing about real broker or database behavior. Record scenario/fake boundaries. |
+| **Test-confirmed** | Runtime Verified (execution scope) | A repository test that was actually executed and passed; state date and scope (unit / in-process / Docker-Testcontainers / real infrastructure). It does not prove that all claims in the topic were executed. |
+| **Test-asserted** (not run in the recorded session) | Static evidence about a test | A repository/Testcontainers test exists and asserts the behavior, but was **not executed** in that recorded session. Treat as strong but unexecuted evidence, not a runtime result. |
 | **Observed** | Statically Verified | Read directly in source at the cited lines. |
-| **External** | Vendor Documented | Authoritative vendor documentation (librdkafka, EventStoreDB/KurrentDB, PostgreSQL, Microsoft). Not reproduced in this repository. |
+| **External** | Vendor Documented | Authoritative vendor documentation (librdkafka, EventStoreDB/KurrentDB, PostgreSQL, Microsoft); record version/date where relevant. Not reproduced in this repository. |
 | **Inference** | Inferred | Reasoned from code plus semantics; not demonstrated. |
-| **Unverified** | Unverified | Insufficient evidence. |
+| **Unverified** | Unverified | Insufficient evidence or runtime-dependent behavior not checked. |
 
-No topic is fully runtime-verified: PostgreSQL locking, MongoDB, Elasticsearch, Redis, real Kafka brokers, and
-EventStoreDB behavior all still depend on Docker suites that have not been run (see [PROGRESS](../PROGRESS.md#prioritized-backlog)).
+No topic is fully runtime-verified by this repository: PostgreSQL locking, MongoDB, Elasticsearch, Redis, real Kafka
+brokers, and EventStoreDB behavior depend on Docker/real-infrastructure suites and are not all executed in the recorded
+evidence. Later accepted A4 closure results are explicitly scoped to Inventory tests and do not prove every topic claim.
 
-Each topic follows a 16-section template: learning objectives, concepts, problems, implementation, references, flows,
-patterns, decisions, strengths, improvements, failure scenarios, alternatives, lessons, exercises, self-assessment, and
-further reading.
+Each topic follows a 16-section template (learning objectives, concepts, problems, implementation, references, flows,
+patterns, decisions, strengths, improvements, failure scenarios, alternatives, lessons, exercises, self-assessment,
+further reading). Topics 02/05/08 add a 17th cross-topic section; Topics 07–12 merge sections 3–5 where §2 already
+covers them.
 
 ## Suggested learning path
 
+**Mandatory prerequisites** are knowledge/sections needed before a topic. **Recommended background** improves context
+but is not required first. The topic numbers are stable historical IDs; read in the order below, not numerical order.
+
 ```mermaid
 flowchart LR
-  T04[04 Event sourcing and CQRS] --> T02[02 Reliable event relay]
-  T04 --> T06[06 Concurrency control]
+  T04[04 Event sourcing and CQRS] --> T06[06 Concurrency control]
+  T04 --> T01[01 Projection idempotency, ordering, consistency]
+  T04 --> T02[02 Reliable event relay]
   T06 --> T07[07 Idempotent APIs]
-  T07 --> T05[05 Transactional outbox]
-  T02 --> T01[01 Projection idempotency, ordering, consistency]
-  T03[03 Kafka consumers, retry, DLQ] --> T01
-  T05 --> T08[08 Architecture styles compared]
-  T01 --> T08
-  T08 --> T09[09 Multitenancy and security]
-  T08 --> T12[12 Technical debt and trade-offs]
-  T10[10 Observability and operations] --> T12
-  T11[11 Testing with real infrastructure] --> T12
+  T01 --> T05[05 Transactional outbox]
+  T01 --> T02
+  T05 --> T02
+  T01 --> T03[03 Kafka consumers, retry, DLQ]
+  T05 --> T07
+  T04 --> T08[08 Architecture styles compared]
+  T05 --> T08
+  T01 -.-> T08
+  T06 -.-> T08
+  T08 -.-> T09[09 Multitenancy and security]
+  T06 -.-> T09
+  T07 -.-> T09
+  T01 -.-> T10[10 Observability and operations]
+  T02 -.-> T10
+  T03 -.-> T10
+  T05 -.-> T10
+  T01 -.-> T11[11 Testing with real infrastructure]
+  T09 -.-> T11
+  T01 --> T12[12 Technical debt and trade-offs]
+  T02 --> T12
+  T05 --> T12
+  T08 --> T12
 ```
 
-**Recommended reading order:** 04 → 06 → 07 → 05 → 02 → 03 → 01 → 08 → 09 → 10 → 11 → 12. Start with the write-side
-foundations, move to reliable publication, then the consumer side, and finish with the cross-cutting synthesis. The
-topic numbers keep the original roadmap. The documents were written in the order 01, 05, 02, 03, 04, 06, 07, 09, 10,
-11, 08, 12, so earlier-written topics sometimes forward-reference later ones.
+**Recommended reading order:** `04 → 06 → 01 → 05 → 02 → 03 → 07 → 08 → 09 → 10 → 11 → 12`.
 
-In Topics 07–12, template sections 3–5 (problems, implementation, references) are merged into one heading where §2
-already covers them, to avoid duplicating content.
+This order respects every declared mandatory Topic prerequisite. Solid arrows are mandatory topic dependencies; dotted
+arrows are recommended background. Several prerequisites are external background knowledge rather than KB topics:
+DDD basics, Kafka basics, SQL/PostgreSQL transactions, OAuth2/JWT, EF query filters, MongoDB operators, and OpenTelemetry
+concepts are required by the listed topic but are not yet standalone modules in this KB.
 
 ## Topic catalog
 
-| # | Topic | Status | Difficulty | Prerequisites | Learning objectives (summary) | Repository components | Related |
+| # | Topic | Status (document/source review; not mastery) | Difficulty | Prerequisites | Learning objectives (summary) | Repository components | Related |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 01 | [Projection idempotency, ordering, and consistency](./01-projection-idempotency-ordering-consistency.md) | **Verified** | Advanced | Kafka basics; event-sourcing basics; `Task.WhenAll` | Delivery semantics; idempotency classes; revision guards; checkpoints; partial failure; DLQ vs backpressure; the KL-11 dispatch defect | Projection relay, `KafkaPullServiceWorker`, SyncService handlers, `ProjectionRevisionClassifier` | 02, 03, 05, 08 |
-| 02 | [Reliable event relay (EventStoreDB → Kafka)](./02-reliable-event-relay.md) | **Verified** | Advanced | 01 §2.2 | Log-tailing publication vs dual write; ack/park/retry; start positions and cutover; subscription drift | `Apis/Catalog/nShop.Catalog.Api/Publishing/*`, `CATALOG-RELAY-OPERATIONS.md` | 01, 05 |
-| 03 | [Kafka consumers, retry, and dead-letter handling](./03-kafka-consumers-retry-dlq.md) | **Verified** | Advanced | Kafka basics | Commit strategies, head-of-line blocking, classification, rebalancing, DLQ design and replay | `Infrastructure/nShop.Infrastructure.KafkaPullService/*` | 01 |
-| 04 | [Event sourcing and CQRS in Catalog](./04-event-sourcing-and-cqrs.md) | **Verified** | Intermediate | — | Aggregates, `Apply`/`Project`, optimistic concurrency, event naming as a persisted contract | `Aggregates/*`, `EventStoreDBRepository` | 01, 02, 08 |
-| 05 | [Transactional outbox, concurrency control, and idempotency (Inventory)](./05-transactional-outbox.md) | **Verified** (PostgreSQL behavior is Test-asserted with Docker, not run) | Advanced | SQL transactions; 01 §2.2–2.4 | Dual write; atomicity boundary; `SKIP LOCKED` claiming; leases and fencing; lock hierarchy and deadlock-freedom; three idempotency mechanisms; end-to-end ordering; polling vs CDC vs direct vs Kafka transactions | Inventory handlers, repositories, `OutboxPublisher`, `KafkaEventBus` | 01, 02, 06, 07 |
-| 06 | [Concurrency control: optimistic vs pessimistic](./06-concurrency-control.md) | **Verified** (DB behavior Test-asserted with Docker, not run) | Advanced | SQL transactions | Advisory locks + `FOR UPDATE`, lock ordering, deadlock avoidance, EventStoreDB expected revision | Inventory handlers and repositories; `EventStoreDBRepository` | 05, 07 |
-| 07 | [Idempotent APIs](./07-idempotent-apis.md) | **Verified** | Intermediate | — | Request IDs, idempotency keys, fingerprints, stored results, conflicts | `OperationRequestFingerprint`, Inventory handlers | 06 |
-| 08 | [Architecture styles compared (ES/CQRS vs Clean Architecture)](./08-architecture-styles-compared.md) | **Verified** | Advanced | 01, 04, 05 | Matching a style to the domain; coupling; testability | Both bounded contexts | all |
-| 09 | [Multitenancy and security](./09-multitenancy-and-security.md) | **Verified** (A4-4B tests run: UnitTests 184/184, IntegrationTests 145/145) | Intermediate | — | Tenant from claims, EF query filters, write validation, A4-4B operation permissions, Production blockers, missing Catalog auth | Inventory API/Authorization/DbContext; Catalog API | 08 |
-| 10 | [Observability and operations](./10-observability-and-operations.md) | **Verified** (harness B1–B2 runtime-confirmed) | Intermediate | — | OpenTelemetry defaults, custom meters, missing trace propagation, health endpoints | `nShop.ServiceDefaults`, `nShop.AppDefaults`, `OutboxMetrics` | 12 |
-| 11 | [Testing with real infrastructure](./11-testing-with-real-infrastructure.md) | **Verified** (188 non-Docker executions run) | Intermediate | — | Testcontainers, fakes via `DispatchProxy`, tests that pass for the wrong reason | `Tests/*` | 01, 12 |
-| 12 | [Technical debt and trade-offs](./12-technical-debt-and-trade-offs.md) | **Verified** (synthesis) | Expert | most of the above | Prioritizing KL-xx by impact and cost | `ai/known-limitations.md` | all |
+| 01 | [Projection idempotency, ordering, and consistency](./01-projection-idempotency-ordering-consistency.md) | **Verified (source review + in-process harness 15/15; 2026-12-14 Phase 3; real stores/Docker not run in that session)** | Advanced | Mandatory: T04 event-sourcing basics; Kafka topics/partitions/groups/offsets; C# async/`Task.WhenAll`; MongoDB update operators. Background: Kafka/EventStoreDB/MongoDB fundamentals not taught here. Recommended: T02/T03 after this topic. | Delivery semantics; idempotency classes; revision guards; checkpoints; partial failure; DLQ vs backpressure; the KL-11 dispatch defect | Projection relay, `KafkaPullServiceWorker`, SyncService handlers, `ProjectionRevisionClassifier` | 02, 03, 05, 08 |
+| 02 | [Reliable event relay (EventStoreDB → Kafka)](./02-reliable-event-relay.md) | **Verified (source review + 42/42 non-Docker Catalog tests recorded 2026-12-14; real EventStoreDB test not run in that session)** | Advanced | Mandatory: T01 §2.2/2.4; T05 §2.1/2.7; T04 event-sourcing basics. Recommended: EventStoreDB/Kafka fundamentals. | Log-tailing publication vs dual write; ack/park/retry; start positions and cutover; subscription drift | `Apis/Catalog/nShop.Catalog.Api/Publishing/*`, `CATALOG-RELAY-OPERATIONS.md` | 01, 05 |
+| 03 | [Kafka consumers, retry, and dead-letter handling](./03-kafka-consumers-retry-dlq.md) | **Verified (source review + 22 worker tests in 56/56 SyncService tests; harness 4/4; no real broker)** | Advanced | Mandatory: T01 §2.2/2.4/2.7; Kafka basics (topics, partitions, consumer groups, offsets); .NET `BackgroundService`. Recommended: T02. | Commit strategies, head-of-line blocking, classification, rebalancing, DLQ design and replay | `Infrastructure/nShop.Infrastructure.KafkaPullService/*` | 01 |
+| 04 | [Event sourcing and CQRS in Catalog](./04-event-sourcing-and-cqrs.md) | **Verified (source review; CategoryData 4/4; KurrentDB Docker test not run in that session)** | Intermediate | Mandatory: practical .NET service experience (MediatR/gRPC/System.Text.Json), basic DDD/aggregates/invariants, C# pattern matching. Recommended: none; no prior event-sourcing assumed. | Aggregates, `Apply`/`Project`, optimistic concurrency, event naming as a persisted contract | `Aggregates/*`, `EventStoreDBRepository` | 01, 02, 08 |
+| 05 | [Transactional outbox, concurrency control, and idempotency (Inventory)](./05-transactional-outbox.md) | **Verified (source review; Phase 3 PostgreSQL/Docker tests unrun in that session; later accepted A4 closure records Inventory IntegrationTests 162/162 incl. Docker/Testcontainers; Batch 1 did not rerun)** | Advanced | Mandatory: SQL transactions; basic PostgreSQL locking; Kafka producer basics; T01 §2.2–2.4. Recommended: T06. | Dual write; atomicity boundary; `SKIP LOCKED` claiming; leases and fencing; lock hierarchy and deadlock-freedom; three idempotency mechanisms; end-to-end ordering; polling vs CDC vs direct vs Kafka transactions | Inventory handlers, repositories, `OutboxPublisher`, `KafkaEventBus` | 01, 02, 06, 07 |
+| 06 | [Concurrency control: optimistic vs pessimistic](./06-concurrency-control.md) | **Verified (source review; Phase 3 DB/Docker tests unrun; later accepted A4 closure records Inventory IntegrationTests 162/162 incl. Docker/Testcontainers; Batch 1 did not rerun)** | Advanced | Mandatory: T04 §2.3; basic SQL transactions. Recommended: PostgreSQL isolation/locking background; T05 is not required. | Advisory locks + `FOR UPDATE`, lock ordering, deadlock avoidance, EventStoreDB expected revision | Inventory handlers and repositories; `EventStoreDBRepository` | 05, 07 |
+| 07 | [Idempotent APIs](./07-idempotent-apis.md) | **Verified (source review; Phase 3 unit tests 58/58; later accepted A4 closure records Inventory IntegrationTests 162/162 incl. Docker/Testcontainers; Batch 1 did not rerun)** | Intermediate | Mandatory: T05 §2.5; T06 §2.4. Recommended: T05/T06 completed. | Request IDs, idempotency keys, fingerprints, stored results, conflicts | `OperationRequestFingerprint`, Inventory handlers | 06 |
+| 08 | [Architecture styles compared (ES/CQRS vs Clean Architecture)](./08-architecture-styles-compared.md) | **Verified (static csproj/source review)** | Advanced | Mandatory: T04; T05. Recommended: T01; T06. | Matching a style to the domain; coupling; testability | Both bounded contexts | all |
+| 09 | [Multitenancy and security](./09-multitenancy-and-security.md) | **Verified (source review + latest accepted A4 closure evidence 184/184 unit, 162/162 integration; historical A4-4B 145/145; Production auth blocked; Batch 1 not rerun)** | Intermediate | Mandatory: basic OAuth2/JWT knowledge; EF Core query filters. Recommended: T06, T07, T08. | Tenant from claims, EF query filters, write validation, A4-4B operation permissions, Production blockers, missing Catalog auth | Inventory API/Authorization/DbContext; Catalog API | 08 |
+| 10 | [Observability and operations](./10-observability-and-operations.md) | **Verified (source review + in-process harness B1–B2 2/2; current wiring, not production readiness)** | Intermediate | Mandatory: basic OpenTelemetry concepts (spans, context propagation, instruments). Recommended: T01, T02, T03, T05. | OpenTelemetry defaults, custom meters, missing trace propagation, health endpoints | `nShop.ServiceDefaults`, `nShop.AppDefaults`, `OutboxMetrics` | 12 |
+| 11 | [Testing with real infrastructure](./11-testing-with-real-infrastructure.md) | **Verified (test inventory/source review; historical 2026-12-14 non-Docker 188 recorded; latest accepted A4 closure 184/162 recorded; Docker not rerun by Batch 1)** | Intermediate | Mandatory: none formal beyond practical .NET/xUnit/test familiarity. Recommended: T01; T09; Docker/Testcontainers background. | Testcontainers, fakes via `DispatchProxy`, tests that pass for the wrong reason | `Tests/*` | 01, 12 |
+| 12 | [Technical debt and trade-offs](./12-technical-debt-and-trade-offs.md) | **Verified (synthesis; KL evidence levels preserved; not learner mastery)** | Expert | Mandatory: T01, T02, T05, T08. Recommended: T03, T04, T06, T07, T09, T10, T11. | Prioritizing KL-xx by impact and cost | `ai/known-limitations.md` | all |
 
 ## Concept → repository
 

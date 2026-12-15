@@ -5,7 +5,8 @@ nShop is a .NET 8 e-commerce backend with two independent bounded contexts:
 - **Catalog**: event sourcing with EventStoreDB, a relay to Kafka, and projections into MongoDB, Elasticsearch, and Redis.
 - **Inventory**: PostgreSQL with EF Core, pessimistic locks, idempotency, and a transactional outbox.
 
-Services communicate over gRPC, and Aspire orchestrates them locally.
+Services expose gRPC APIs to clients, and Aspire orchestrates them locally. Catalog and Inventory do not call each other
+in this repository (no in-repo consumers of `catalog`/`inventory.events`; KL-27).
 
 ## Navigation strategy (follow in order)
 
@@ -22,8 +23,8 @@ For design rationale, trade-offs, and alternatives, use the learning index at `d
 
 ## Rules
 
-- Do not present a knowledge-base claim as fact without verifying it in code. Label conclusions as **Observed**, **Inference**, or **Unverified**.
-- Treat the open questions in `docs/knowledge-base/PROGRESS.md` as unresolved. Do not invent answers.
+- Do not present a knowledge-base claim as fact without verifying it in code. Use the evidence vocabulary in `docs/knowledge-base/learning/README.md` (Observed, Inference, External, Test-asserted, Test-confirmed, Runtime-confirmed, Assessment, Recommendation, Unverified); document Verified is not learner mastery or production readiness. Primary Vietnamese learning path: `docs/knowledge-base/vi/README.md`; validate Mermaid diagrams with the repository diagram validator/instructions, not by reading source text alone.
+- Treat the open questions in `docs/knowledge-base/PROGRESS.md` as unresolved. Do not invent answers. Preserve historical vs current/latest recorded execution evidence separately, and take A4 decision statuses only from the canonical decision register/V1 baseline without promoting Pending/Proposed/Deferred/Production blockers.
 - Persisted contracts: Catalog domain event type names (the CLR `FullName` in `nShop.Catalog.DomainEvents`) are stored in
   EventStoreDB. Never rename or move them without a migration plan.
 - `ProductUpdatedEvent` inherits from `ProductCreatedEvent`. Order `is`/`switch` checks from most derived to least derived.

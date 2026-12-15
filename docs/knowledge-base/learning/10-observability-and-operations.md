@@ -2,7 +2,7 @@
 
 > **Topic:** What an operator can see, measure, and alert on in nShop, and what stays invisible · **Difficulty:** Intermediate · **Estimated study time:** 2 hours
 > **Components:** `nShop.ServiceDefaults`, `nShop.AppDefaults`, `OutboxMetrics`/`OutboxPublisher`, relay handlers, `KafkaPullServiceWorker`, Aspire client integrations
-> **Last verified:** 2026-12-14 · **Status:** Verified. Harness `tools/verification/topic-10-observability` **2/2 runtime-confirmed** (B1 frozen gauges, B2 no trace headers); the rest is static plus vendor documentation.
+> **Last verified:** 2026-12-14 (Batch 1 status/prerequisite clarification 2026-12-15) · **Status:** Verified for current source review and recorded harness evidence in the 2026-12-14 Phase 3 session: `tools/verification/topic-10-observability` **2/2 runtime-confirmed** (B1 frozen gauges, B2 no trace headers); the rest is static plus vendor documentation. This describes current instrumentation/gaps, not production operational readiness or learner mastery.
 > **Related:** [AI cross-cutting § Observability](../ai/cross-cutting.md#observability) (summary table) · [Topic 05 §2.8](./05-transactional-outbox.md) (outbox operations) · [Topic 02](./02-reliable-event-relay.md) (parked events) · [Topic 03](./03-kafka-consumers-retry-dlq.md) (DLQ) · [Learning index](./README.md)
 
 ---
@@ -17,7 +17,9 @@
    pipeline.
 5. Design SLO-style signals (lag, age of the oldest unprocessed item, terminal-state counts) for asynchronous systems.
 
-**Prerequisites:** basic OpenTelemetry concepts (spans, context propagation, instruments).
+**Mandatory prerequisites:** basic OpenTelemetry concepts (spans, context propagation, instruments).
+
+**Recommended background:** [Topic 01](./01-projection-idempotency-ordering-consistency.md), [Topic 02](./02-reliable-event-relay.md), [Topic 03](./03-kafka-consumers-retry-dlq.md), and [Topic 05](./05-transactional-outbox.md) for the pipeline behavior and metrics discussed here.
 
 ---
 
@@ -53,7 +55,7 @@ flowchart LR
   E -- relay: new root, no span at all --> K[(Kafka: headers event-type, x-event-id, x-stream-id, x-stream-revision)]
   K -- no traceparent --> S[SyncService: no consumer span]
   S --> M[(Mongo / ES / Redis client spans, if emitted, are roots)]
-  I[Inventory API span] -- commits outbox row; no trace id stored --> O[(outbox_messages)]
+  I[Inventory API span] -- commits outbox row, no trace id stored --> O[(outbox_messages)]
   O -- publisher: no span --> K2[(inventory.events: no headers)]
 ```
 
@@ -87,7 +89,7 @@ OpenTelemetry messaging semantic conventions recommend span **links** for batch 
 **Strengths.** The design includes **oldest pending age**, which is the right SLO signal for an asynchronous queue
 because it measures staleness rather than volume. Instruments carry no tags, so there is no cardinality risk.
 Integration tests assert the instruments with a `MeterListener`
-(`Tests/nShop.Inventory.IntegrationTests/OutboxPublisherTests.cs:780-800`; Docker, not run).
+(`Tests/nShop.Inventory.IntegrationTests/OutboxPublisherTests.cs:780-800`; not run in the 2026-12-14 Phase 3 session because Docker was unavailable; later accepted A4 closure evidence reports the Inventory integration suite 162/162, not rerun by Batch 1).
 
 **Blind spot (new KL-47, runtime-confirmed B1).** The gauges hold the values computed at the end of the last completed
 batch. If a batch throws before line 124, for example because PostgreSQL is unreachable and the claim fails, the

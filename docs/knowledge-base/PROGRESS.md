@@ -1,6 +1,8 @@
 # Knowledge Base Progress
 
-> Topic: Progress tracker · Last updated: 2026-12-15 (A4 closure documentation cleanup) · Current phase: **Phase 3 complete (all 12 learning topics Verified)**
+> Topic: Progress tracker · Last updated: 2026-12-15 (Mission KB & Learning Roadmap; Batch 1 remediation preserved) · Current phase: **Phase 3 complete (learning topics Verified statically/test-recorded); Phase 4 Not Started**
+>
+> **Vietnamese primary learning track (2026-12-15):** Start at [`vi/README.md`](./vi/README.md) · Architecture map: [`vi/architecture-learning-map.md`](./vi/architecture-learning-map.md) · Roadmap: [`vi/learning-roadmap.md`](./vi/learning-roadmap.md) · Mastery tracker: [`vi/progress-and-mastery.md`](./vi/progress-and-mastery.md) · AI tutor: [`vi/ai-tutor-guide.md`](./vi/ai-tutor-guide.md) · Maintenance/validation: [`vi/maintenance-and-validation.md`](./vi/maintenance-and-validation.md). English `learning/` and `ai/` documents are preserved as evidence dossiers/operational reference. The historical English status/validation records below are retained; no tests/builds were rerun by this KB mission.
 > Related: [README.md](./README.md), [ai/README.md](./ai/README.md), [learning/README.md](./learning/README.md), [RECONNAISSANCE.md](./RECONNAISSANCE.md)
 
 Statuses: Not Started · Investigating · Drafted · Verified · Needs Update
@@ -11,7 +13,12 @@ Development/IntegrationTest scope; `nShop.Security.Abstractions` is wired into I
 credential-neutral. Production authorization remains blocked by AD-07/AD-11/AD-14/AD-15; AD-10/AD-12/AD-13 are
 deferred capabilities/workflow limitations. Historical Phase 3 findings below are retained as history.
 
-**A4 closure documentation cleanup (2026-12-15):** A4 is closed at intended implementation scope with **PASS WITH FOLLOW-UPS**; no additional implementation is mandatory for closure. Latest accepted verification after tenant-claim uniqueness hardening (commit `503bd05`): Inventory UnitTests 184/184 and IntegrationTests 162/162; the A4-4B 145/145 result remains historical. Decision statuses D-01–D-22 are unchanged: D-22 remains Pending, D-14/D-21 remain Proposed principles, D-03 remains model-neutral/Pending, and AD-07/AD-11/AD-14/AD-15 remain Production blockers. See the V1 baseline's [Unresolved Items and Future Follow-ups](./A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md#unresolved-items-and-future-follow-ups) and the [canonical decision register](./A4-3B-3.3-Decision-Register.md).
+**A4 closure documentation cleanup (2026-12-15):** A4 is closed at intended implementation scope with **PASS WITH FOLLOW-UPS**; no additional implementation is mandatory for closure. Latest accepted verification after tenant-claim uniqueness hardening (commit `503bd05`): Inventory UnitTests 184/184 and IntegrationTests 162/162; the A4-4B 145/145 result remains historical. That closure evidence was recorded by A4 and was not rerun by this documentation cleanup or by Batch 1. Decision statuses D-01–D-22 are unchanged: D-22 remains Pending, D-14/D-21 remain Proposed principles, D-03 remains model-neutral/Pending, and AD-07/AD-11/AD-14/AD-15 remain Production blockers. See the V1 baseline's [Unresolved Items and Future Follow-ups](./A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md#unresolved-items-and-future-follow-ups) and the [canonical decision register](./A4-3B-3.3-Decision-Register.md).
+
+**Batch 1 Knowledge Integrity & Learning Path remediation (2026-12-15):** Learning navigation/evidence semantics,
+prerequisites, technical corrections, historical-vs-current test notes, and AI maintenance guidance were reconciled in
+Batch 1. Batch 1 executed no builds, tests, containers, or harnesses. Phase 4 remains **Not Started**; the historical
+Phase 3 verification below is retained as a snapshot rather than overwritten.
 
 ## Phase status
 
@@ -19,12 +26,17 @@ deferred capabilities/workflow limitations. Historical Phase 3 findings below ar
 | --- | --- | --- |
 | 1. Reconnaissance | Verified (with corrections) | [RECONNAISSANCE.md](./RECONNAISSANCE.md) is kept as a historical snapshot |
 | 2. AI KB foundation | Verified | Accepted as the baseline. Phase 3 corrections are listed below. |
-| 3. Deep investigation / Learning KB | **Verified** | All 12 topics are Verified ([learning index](./learning/README.md)). The Docker-dependent claims remain Test-asserted, not executed. |
-| 4. Cross-cutting analysis | Not Started | |
+| 3. Deep investigation / Learning KB | **Verified** | All 12 topics are Verified ([learning index](./learning/README.md)); Batch 1 reconciled navigation/status/prerequisites/technical corrections without rerunning tests. Historical 2026-12-14 Phase 3 Docker-dependent claims remain Test-asserted for that session; later accepted A4 closure evidence (2026-12-15) is recorded separately. |
+| 4. Cross-cutting analysis | Not Started | No Phase 4 work is claimed; legacy `Phase 4 reviewed` labels were removed in Batch 1. |
 | 5. Validation | Ongoing per topic | Tooling: `tools/validate-kb.js`, plus per-topic runtime harnesses |
 | 6. Maintenance workflow | Partially done | [ai/change-impact-guide.md](./ai/change-impact-guide.md) now lists the learning docs and harness re-runs. `MAINTENANCE.md` is still pending. |
 
 ## Learning topics
+
+**Evidence note:** verification-level text below records the historical 2026-12-14 Phase 3 session unless a row
+explicitly cites the later accepted A4 closure record (2026-12-15, commit `503bd05`: Inventory UnitTests 184/184 and
+IntegrationTests 162/162 including Docker/Testcontainers; historical A4-4B run 145/145). Batch 1 did not rerun tests.
+Current reading order/prerequisites are in the [learning index](./learning/README.md).
 
 | # | Topic | Status | Verification level |
 | --- | --- | --- | --- |
@@ -35,14 +47,15 @@ deferred capabilities/workflow limitations. Historical Phase 3 findings below ar
 | 04 | [Event sourcing and CQRS](./learning/04-event-sourcing-and-cqrs.md) | **Verified** | Static; `CategoryDataIntegrityTests` 4/4; `EventStoreDBTests` read, not run (Docker). New KL-41 and KL-42. |
 | 06 | [Concurrency control](./learning/06-concurrency-control.md) | **Verified** | Static synthesis; grep confirms there are no lock or statement timeouts, concurrency tokens, or deadlines. DB behavior is Test-asserted (Docker, not run). |
 | 07 | [Idempotent APIs](./learning/07-idempotent-apis.md) | **Verified** | Static; Inventory unit tests 58/58, including the fingerprint tests; the concurrent duplicate tests are Test-asserted (Docker, not run). New KL-43. |
-| 09 | [Multitenancy and security](./learning/09-multitenancy-and-security.md) | **Verified** | Static; `nShop.Security.Abstractions.Tests` 28/28 run; Inventory tenant tests Test-asserted (Docker, not run). New KL-44 and KL-45; KL-03 extended (search; citation corrected from `:17` to `:18`). |
+| 09 | [Multitenancy and security](./learning/09-multitenancy-and-security.md) | **Verified** | Static; `nShop.Security.Abstractions.Tests` 28/28 run (2026-12-14 historical); Inventory tenant tests Test-asserted in that session (Docker not run). Later accepted A4 closure (2026-12-15, commit `503bd05`): UnitTests 184/184, IntegrationTests 162/162; historical A4-4B 145/145 (all not rerun by Batch 1). New KL-44 and KL-45; KL-03 extended (search; citation corrected from `:17` to `:18`); Production authorization remains blocked. |
 | 10 | [Observability and operations](./learning/10-observability-and-operations.md) | **Verified** | Harness `topic-10-observability` 2/2 runtime-confirmed (B1 frozen gauges with a real `NpgsqlException`; B2 no `traceparent`). Aspire Kafka 8.2.2 README consulted. New KL-46, KL-47, KL-48. |
-| 11 | [Testing with real infrastructure](./learning/11-testing-with-real-infrastructure.md) | **Verified** | All non-Docker suites run: 188 executions passing. Docker suites inspected. Correction: `Testcontainers.Kafka` is unused, so there are no real-broker tests (AI build-test-run and RECONNAISSANCE updated). |
+| 11 | [Testing with real infrastructure](./learning/11-testing-with-real-infrastructure.md) | **Verified** | Historical 2026-12-14 Phase 3: all non-Docker suites run, 188 executions passing; Docker suites inspected but not run. Later accepted A4 closure (2026-12-15, commit `503bd05`): Inventory UnitTests 184/184, IntegrationTests 162/162 including Docker/Testcontainers; Batch 1 not rerun. Current source inventory: Inventory Unit 154 attrs/184 cases, Integration 142/162; Catalog Sync 47/56, Catalog Integration 40/53. Correction: `Testcontainers.Kafka` is unused, so there are no real-broker tests (AI build-test-run and RECONNAISSANCE updated). |
 | 08 | [Architecture styles compared](./learning/08-architecture-styles-compared.md) | **Verified** | Static: csproj references and folder structure. Findings: `Inventory.Domain` has zero dependencies; the Catalog domain references MediatR/AutoMapper/FluentValidation and holds integration events, an ES document, and DTOs; the `INotification` marker is unused; all high-severity KLs are in the Catalog projection path. |
 | 12 | [Technical debt and trade-offs](./learning/12-technical-debt-and-trade-offs.md) | **Verified** | Synthesis of KL-01…KL-48 using each entry's `Basis` column; effort sizes are Inference. Classifies defects, latent defects, risks, trade-offs, and scope; orders fixes by dependency. |
 
-**Resume pointer:** Phase 3 is complete; generation order was 01, 05, 02, 03, 04, 06, 07, 09, 10, 11, 08, 12. Next
-work is in the [prioritized backlog](#prioritized-backlog).
+**Resume pointer:** Phase 3 is complete; historical generation order was 01, 05, 02, 03, 04, 06, 07, 09, 10, 11, 08,
+12, while the reconciled learning order is in the [learning index](./README.md). Phase 4 is Not Started. Next work is
+in the [prioritized backlog](#prioritized-backlog).
 
 ## Verified findings (Phase 3, Topics 02–12)
 
@@ -55,7 +68,7 @@ work is in the [prioritized backlog](#prioritized-backlog).
 | 07 | KL-43 (new): Catalog creates, variant adds, and dimension adds are not retry-safe | Observed |
 | 09 | KL-44 (new): Catalog references are unvalidated. KL-45 (new): Inventory authorization is authentication-only *(historical; resolved for A4-4B Development/IntegrationTest scope — see update above)*. The gRPC tests replace JWT validation with a header scheme *(historical; RealJwtInventoryGrpcTests added by A4-4B)*. Search ignores tenant and published status. | Observed; Security.Abstractions 28/28 |
 | 10 | KL-46 (no async tracing or pipeline metrics), KL-47 (outbox gauges freeze on batch failure), KL-48 (health checks ignore dependencies) | KL-46 B2 and KL-47 B1 runtime-confirmed; KL-48 Observed |
-| 11 | No test uses a real Kafka broker (`Testcontainers.Kafka` unused); no test sends `ProductUpdatedEvent` through a handler; 188 non-Docker test executions pass | Observed + run |
+| 11 | No test uses a real Kafka broker (`Testcontainers.Kafka` unused); no test sends `ProductUpdatedEvent` through a handler; 188 non-Docker test executions passed in the 2026-12-14 Phase 3 session | Observed + run (historical) |
 | 08 | `Inventory.Domain` has zero dependencies; the Catalog domain depends on MediatR/AutoMapper/FluentValidation and mixes contracts; every high-severity KL is in the Catalog projection path | Observed (`*.csproj`) |
 | 12 | Read-model defects are recoverable by replay (low interest); KL-21 and KL-05/06 carry high interest; replay requires KL-11, KL-15, and KL-13 first | Synthesis |
 
@@ -117,7 +130,7 @@ These are unresolved. Do not assume answers.
 3. Is Catalog intended to be internal-only, and is it meant to be multi-tenant? (KL-03)
 4. Are `nShop.Core.Constants`, `nShop.Core.Api.Abstractions`, and `nShop.Tenancy.Abstractions` planned or abandoned? `nShop.Security.Abstractions` is now wired into Inventory operation authorization (KL-29 partially resolved).
 5. Does the EventStoreDB .NET client invoke the persistent-subscription handler sequentially? How soon is a `Nack(Retry)` event redelivered relative to later events? Answering this needs a real EventStoreDB. (KL-17)
-6. **Partly answered:** the build works with an isolated nuget.org config, and every non-Docker suite passes (188 executions). Not yet run: the full solution build and every Testcontainers project (Docker unavailable).
+6. **Partly answered:** the build works with an isolated nuget.org config, and every non-Docker suite passed in the historical 2026-12-14 session (188 executions). In that session the full solution build and Testcontainers projects were not run (Docker unavailable); later accepted A4 closure evidence for Inventory is recorded separately and was not rerun by Batch 1.
 7. Is the lack of runtime migrations intended? (KL-31)
 8. Is `ProductUpdatedEvent : ProductCreatedEvent` intentional, for example to share properties? Was the revision-guard rollout meant to continue past root creation? The commit history suggests a staged plan. (KL-06, KL-11, KL-13)
 9. Partition counts and retention for `catalog-projection` and `catalog-projection-dlq` are not defined in the repo. They bound both replay windows and per-aggregate ordering capacity.
@@ -161,12 +174,15 @@ These are unresolved. Do not assume answers.
 | 2026-12-15 | A4-4B documentation reconciliation; Inventory verification (historical run at commit `aeb0c340`) | UnitTests 184/184, IntegrationTests 145/145, builds 0 warnings/0 errors; Production remains blocked |
 | 2026-12-15 | A4 closure audit accepted latest test evidence (after commit `503bd05`; not rerun by this documentation cleanup) | UnitTests 184/184, IntegrationTests 162/162; Production remains blocked |
 | 2026-12-15 | A4-Final-1 documentation consistency cleanup; `node docs/knowledge-base/tools/validate-kb.js` | 0 errors, 12 pre-existing warnings, 605 citations |
+| 2026-12-15 | Batch 1 controlled documentation remediation; `node docs/knowledge-base/tools/validate-kb.js` | Changed KB docs: 0 link/anchor/citation errors; 12 pre-existing warnings; 820 citations reported overall. The validator's 32 errors are confined to the untracked `audits/Master-Remediation-Backlog.md` bare filename/line references (not modified by Batch 1). No builds, tests, containers, or runtime harnesses were executed. |
+| 2026-12-15 | Mission KB & Learning Roadmap: Vietnamese curriculum added (`vi/README.md`, architecture map, roadmap, 12 modules, progress/mastery, AI tutor, maintenance); curated-doc validation with `validate-kb.js` | Curated/changed docs: **0 errors, 0 warnings**; only the pre-existing untracked `audits/Master-Remediation-Backlog.md` retains 32 unresolved-citation errors / 1 blank/brace warning (not modified by mission); 820 citations overall. No application source, A4 decision status, tests, builds, containers or harnesses changed/executed by this mission. |
+| 2026-12-15 | Mermaid render validation via `mmdc` 11.4.2 + `docs/knowledge-base/tools/validate-diagrams.mjs` across Knowledge Base | **66/66 diagrams rendered successfully** (0 failures; 37 in `vi/`, 29 in existing curated docs); diagram content checked manually against source/current-vs-proposed distinctions. Rendering proves syntax/rendering, not technical truth by itself. |
 
 ## Prioritized backlog
 
 | Priority | Item | Phase |
 | --- | --- | --- |
-| **P1 (recommended next)** | Enable Docker and run the Inventory, Catalog, and MongoDB integration suites. This upgrades the Test-asserted claims in Topics 05, 06, 07, 09, and 11, and allows the KL-17/KL-39 experiments (real KurrentDB + Kafka). | 5 (verification) |
+| **P1 (recommended next)** | Inventory integration closure evidence is recorded by A4 (184/184 UnitTests and 162/162 IntegrationTests including Docker/Testcontainers, commit `503bd05`; historical A4-4B 145/145), but not rerun by Batch 1. Remaining verification: run Catalog.IntegrationTests Docker/KurrentDB and Catalog.MongoDb.IntegrationTests, plus the KL-17/KL-39 real KurrentDB + Kafka experiments; retain historical vs current evidence separately. | 5 (verification) |
 | P1 | Answer open questions 1, 3, 10, 12, and 13 with the repository owner. They change the severity of KL-18, KL-03, KL-21, and the Topic 08 verdict; question 12 also informs Production grant assignment (AD-11). | 3 (closure) |
 | P2 | Phase 4 cross-cutting analysis, using Topic 12 as its starting point | 4 |
 | P2 | `MAINTENANCE.md`: when to re-run each harness and the validator (see `ai/change-impact-guide.md`) | 6 |

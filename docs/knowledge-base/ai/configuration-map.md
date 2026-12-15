@@ -31,7 +31,7 @@ Constant names are defined in `nShop.Shared/ServiceConnectionNames.cs`. Inventor
 | `SyncHandlerType` | `MongoDb` (appsettings) | Y | `Apis/Catalog/nShop.Catalog.SyncService/RegistrationExtensions.cs:9` |
 | `IsExternalServiceMode` | unset → external branch | N | `Apis/Catalog/nShop.Catalog.SyncService/RegistrationExtensions.cs:27` |
 | `Inventory:Kafka:Topic` | `inventory.events` | N | `Apis/Inventory/nShop.Inventory.Infrastructure/DependencyInjection.cs:42` |
-| `Authentication:Authority` (HTTPS), `Authentication:Audience` | — | Dev | `Apis/Inventory/nShop.Inventory.Api/Program.cs:14-33`; forwarded by `AppHost.cs:38-48` |
+| `Authentication:Authority` (HTTPS), `Authentication:Audience` | — | Dev | `Apis/Inventory/nShop.Inventory.Api/Program.cs:15-34`; forwarded by `AppHost.cs:38-48` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset → no exporter | N | `nShop.ServiceDefaults/Extensions.cs:82-100`; `nShop.AppDefaults/AppDefaultsExtensions.cs:62-78` |
 | `TenantId` | — | (unused) | `Tenancy/nShop.Tenancy.Abstractions/TenancyExtensions.cs:8-13` has no production caller (KL-29) |
 

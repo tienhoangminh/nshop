@@ -2,7 +2,7 @@
 
 > **Topic:** How nShop's tests produce evidence, what they prove, and what they cannot · **Difficulty:** Intermediate · **Estimated study time:** 2 hours
 > **Components:** `Tests/*` (6 projects), Testcontainers fixtures, `DispatchProxy` fakes, verification harnesses under `docs/knowledge-base/tools/verification`
-> **Last verified:** 2026-12-14 · **Status:** Verified. All non-Docker suites were run (**188 test executions, all passing**). The Docker suites were inspected but not run.
+> **Last verified:** 2026-12-14 (Batch 1 test-count/status correction 2026-12-15) · **Status:** Verified for source/test-inventory review. Historical 2026-12-14 Phase 3 session: all non-Docker suites executed (**188 executions, all passing**); Docker suites inspected but not run in that session. Latest accepted A4 closure record (2026-12-15, commit `503bd05`): Inventory UnitTests 184/184 and IntegrationTests 162/162 including Docker/Testcontainers; historical A4-4B run 145/145. Batch 1 did not execute tests. Not learner mastery or production readiness.
 > **Related:** [AI build-test-run](../ai/build-test-run.md) (commands) · [Topic 01 §2.11](./01-projection-idempotency-ordering-consistency.md) (KL-35) · [Topic 09 §2.2](./09-multitenancy-and-security.md#22-inventory-defense-in-depth) (test auth scheme) · [Learning index](./README.md)
 
 ---
@@ -19,26 +19,33 @@
    containers).
 5. Know when to write a throwaway verification harness instead of a test.
 
+**Mandatory prerequisites:** none formal beyond practical .NET/xUnit/test experience.
+
+**Recommended background:** [Topic 01](./01-projection-idempotency-ordering-consistency.md) (projection/evidence traps),
+[Topic 09](./09-multitenancy-and-security.md) (test authentication), and Docker/Testcontainers basics.
+
 ---
 
 ## 2. Fundamental concepts
 
 ### 2.1 Inventory of suites
 
-| Project | `[Fact]`/`[Theory]` | Dependencies | Run this session | Kind of evidence |
+The **current source counts** below are static inventory values, not new execution results. The execution column
+preserves the historical 2026-12-14 Phase 3 session and the later accepted A4 closure record separately.
+
+| Project | Current source attributes / cases | Dependencies | Recorded execution evidence | Kind of evidence |
 | --- | --- | --- | --- | --- |
-| `nShop.Inventory.UnitTests` | 52 attributes | None (in-memory repositories via `InventoryApplicationTestContext`) | **58/58** | Domain invariants, handler logic, fingerprint canonicalization |
-| `nShop.Inventory.IntegrationTests` | 80 | PostgreSQL `postgres:16-alpine` (Testcontainers) | Not run (Docker) | Transactions, locks, `SKIP LOCKED`, leases, tenant isolation, gRPC host |
-| `nShop.Catalog.SyncService.Tests` | 47 | None (`DispatchProxy` fakes for `IConsumer`, `IProducer`, `IMediator`, `IMongoClient`, `IDistributedCache`) | **56/56** | Consumer retry/DLQ/commit logic, classifiers |
-| `nShop.Catalog.IntegrationTests` | 40 | 7 tests need KurrentDB `kurrentplatform/kurrentdb:25.1`; the rest use fakes | **42/42** non-Docker + `CategoryDataIntegrityTests` **4/4** | Relay decisions, gRPC mapping, DI registration, ES repository behavior (Docker) |
-| `nShop.Catalog.MongoDb.IntegrationTests` | 11 | MongoDB `mongo:7.0` | Not run (Docker) | Root-creation idempotency and revision classification |
-| `nShop.Security.Abstractions.Tests` | 24 | None | **28/28** | Value-object invariants; execution contexts now used by Inventory authorization |
+| `nShop.Inventory.UnitTests` | 154 attributes / 184 cases | None (in-memory repositories via `InventoryApplicationTestContext`) | 2026-12-14 historical: **58/58**; latest accepted A4 closure (2026-12-15, commit `503bd05`): **184/184**; Batch 1 not rerun | Domain invariants, handler logic, fingerprint canonicalization |
+| `nShop.Inventory.IntegrationTests` | 142 attributes / 162 cases (7 classes use `PostgreSqlCollection`; 3 non-DB classes have no collection) | PostgreSQL `postgres:16-alpine` (Testcontainers) for DB classes | 2026-12-14 historical: not run (Docker unavailable); A4-4B historical (commit `aeb0c340`): 145/145; latest accepted A4 closure (commit `503bd05`): **162/162** including Docker/Testcontainers; Batch 1 not rerun | Transactions, locks, `SKIP LOCKED`, leases, tenant isolation, gRPC host |
+| `nShop.Catalog.SyncService.Tests` | 47 attributes / 56 cases | None (`DispatchProxy` fakes for `IConsumer`, `IProducer`, `IMediator`, `IMongoClient`, `IDistributedCache`) | 2026-12-14 historical: **56/56** | Consumer retry/DLQ/commit logic, classifiers |
+| `nShop.Catalog.IntegrationTests` | 40 attributes / 53 cases total: 33 attributes / 46 cases non-Docker (including `CategoryDataIntegrityTests` 4); 7 Docker/KurrentDB cases | 7 tests need KurrentDB `kurrentplatform/kurrentdb:25.1`; the rest use fakes | 2026-12-14 historical: **42/42** non-Docker + `CategoryDataIntegrityTests` **4/4**; 7 Docker/KurrentDB cases not run in that session | Relay decisions, gRPC mapping, DI registration, ES repository behavior |
+| `nShop.Catalog.MongoDb.IntegrationTests` | 11 attributes / 11 cases | MongoDB `mongo:7.0` | Not run in recorded 2026-12-14 Phase 3 evidence | Root-creation idempotency and revision classification |
+| `nShop.Security.Abstractions.Tests` | 24 attributes / 28 cases | None | 2026-12-14 historical: **28/28** | Value-object invariants; execution contexts used by Inventory authorization |
 
-Execution counts exceed attribute counts because `[Theory]` cases expand. Total executed: 58 + 56 + 42 + 4 + 28 = **188**.
-
-**A4-4B update (2026-12-15):** `nShop.Inventory.UnitTests` 184/184 and `nShop.Inventory.IntegrationTests` 145/145
-passed with Docker available. The integration suite now includes real signed-JWT tests (`RealJwtInventoryGrpcTests`)
-and startup fail-closed/authorization probes; see [Topic 09](./09-multitenancy-and-security.md).
+The historical **188** non-Docker total is `58 + 56 + 42 + 4 + 28 = 188` from the 2026-12-14 Phase 3 session; it
+excludes verification harnesses and Docker suites and is not the current source total. The later accepted A4 closure
+record for Inventory (`184/184` UnitTests and `162/162` IntegrationTests including Docker/Testcontainers) is separate
+from those historical 2026-12-14 numbers; Batch 1 did not rerun any tests. See [Topic 09](./09-multitenancy-and-security.md).
 
 **Correction to the AI KB (Observed):** `Testcontainers.Kafka` and `Testcontainers.MongoDb` are referenced by
 `Tests/nShop.Catalog.IntegrationTests/nShop.Catalog.IntegrationTests.csproj`, but no test builds those containers.
@@ -72,10 +79,12 @@ outbox acknowledgement update (`:608-620`), the reservation insert, the receipt 
 atomicity (the balance change is rolled back with the outbox insert) without mocking EF Core. A fake repository
 throwing an exception would prove only that the handler propagates exceptions.
 
-**Why it is safe here:** triggers are DDL on shared tables in one shared container. This works only because every
-Inventory integration class is in the single `PostgreSQL` xUnit collection
-(`Tests/nShop.Inventory.IntegrationTests/PostgreSqlFixture.cs:39-43`), and tests within a collection run
-sequentially. Parallelizing these tests would make the triggers leak into unrelated tests.
+**Why it is safe here:** triggers are DDL on shared tables in one shared container. The database/trigger integration
+classes are in the single `PostgreSQL` xUnit collection
+(`Tests/nShop.Inventory.IntegrationTests/PostgreSqlFixture.cs:39-43`), and tests within a collection run sequentially.
+`HttpInventoryTenantContextTests`, `TestAuthorityPolicyTests`, and `TestPermissionResolverTests` have no collection
+attribute and no database/trigger dependency. Parallelizing the trigger/DB classes would make triggers leak into
+unrelated tests.
 
 ### 2.4 Technique: start-gated concurrency
 
@@ -159,7 +168,7 @@ A confirmed defect should graduate into a failing test once the fix starts.
 | PostgreSQL fixture and collection | `Tests/nShop.Inventory.IntegrationTests/PostgreSqlFixture.cs` |
 | Trigger injection | `Tests/nShop.Inventory.IntegrationTests/OutboxPublisherTests.cs:30-63` |
 | Concurrency gate | `Tests/nShop.Inventory.IntegrationTests/StockReservationWorkflowTests.cs:578-602` |
-| gRPC host + test auth | `Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs:448-525` |
+| gRPC host + test auth | `Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs:449-525` |
 | Consumer fakes | `Tests/nShop.Catalog.SyncService.Tests/KafkaPullService/KafkaPullServiceWorkerTests.cs:764-1010` |
 | Mongo root creation | `Tests/nShop.Catalog.MongoDb.IntegrationTests/MongoDbRootCreationTests.cs` |
 | ES relay with real KurrentDB | `Tests/nShop.Catalog.IntegrationTests/Relay/PersistentSubscriptionRelayIntegrationTests.cs` |
@@ -234,7 +243,7 @@ for concurrency.
 
 | Scenario | Effect |
 | --- | --- |
-| Docker unavailable | Integration suites fail to start; only the 188 non-Docker executions remain (this session) |
+| Docker unavailable | Integration suites fail to start; only the 2026-12-14 Phase 3 historical 188 non-Docker executions remain (later A4 closure evidence is recorded separately) |
 | A test crashes between `CREATE TRIGGER` and `finally` (process kill) | The trigger persists in the shared container for the rest of the run |
 | Someone enables parallel collections for Inventory | Triggers and outbox clears interfere across tests |
 | Machine NuGet source mapping | NU1100 on restore; use the isolated `nuget.config` ([AI build-test-run](../ai/build-test-run.md)) |

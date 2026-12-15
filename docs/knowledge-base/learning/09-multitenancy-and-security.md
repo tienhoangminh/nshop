@@ -2,8 +2,8 @@
 
 > **Topic:** How tenant identity is established, propagated, and enforced, and where it is not · **Difficulty:** Intermediate · **Estimated study time:** 2–3 hours
 > **Components:** Inventory API (JWT, actor/tenant context, MediatR authorization behavior, `InventoryDbContext`), credential-neutral Inventory client, Catalog API and read paths, AppHost and Aspire resources, `nShop.Security.Abstractions`, `nShop.Tenancy.Abstractions`
-> **Last verified:** 2026-12-15 · **Status:** Verified for A4-4B implementation (commit `aeb0c340`) and tenant-claim uniqueness hardening (commit `503bd05`). Latest accepted A4 verification: Inventory UnitTests 184/184 and IntegrationTests 162/162; historical A4-4B run: 184/184 and 145/145. Production operation authorization remains blocked.
-> **Related:** [AI cross-cutting](../ai/cross-cutting.md#security-and-tenancy) (summary table) · [AI inventory](../ai/services/inventory.md#security-and-tenancy) · [Topic 06](./06-concurrency-control.md) (tenant-scoped locks) · [Topic 07](./07-idempotent-apis.md) (tenant-scoped idempotency keys) · [Learning index](./README.md)
+> **Last verified:** 2026-12-15 · **Status:** Verified for A4-4B implementation (commit `aeb0c340`) and tenant-claim uniqueness hardening (commit `503bd05`). Latest accepted recorded A4 closure evidence: Inventory UnitTests 184/184 and IntegrationTests 162/162 (including Docker/Testcontainers); historical A4-4B run: 184/184 and 145/145. Batch 1 did not rerun these tests. Production operation authorization remains blocked.
+> **Related:** [AI cross-cutting](../ai/cross-cutting.md#security-and-tenancy) (summary table) · [AI inventory](../ai/services/inventory.md#security-and-tenancy) · [A4 V1 baseline](../A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md) · [A4 decision register](../A4-3B-3.3-Decision-Register.md) · [Topic 06](./06-concurrency-control.md) (tenant-scoped locks) · [Topic 07](./07-idempotent-apis.md) (tenant-scoped idempotency keys) · [Learning index](./README.md)
 
 ---
 
@@ -18,7 +18,10 @@
    development configuration deliberately weakens security.
 5. Separate implemented A4-4B operation authorization from unresolved Production authority/grant decisions and deferred resource-level/system decisions.
 
-**Prerequisites:** basic OAuth2/JWT knowledge and EF Core query filters.
+**Mandatory prerequisites:** basic OAuth2/JWT knowledge and EF Core query filters.
+
+**Recommended background:** Topics 06, 07, and 08 (locks, idempotency, and architecture boundaries); tenant onboarding,
+OAuth2/OIDC flows, and broader SaaS isolation are background/future topics not implemented in current nShop.
 
 ---
 
@@ -59,7 +62,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Operation | Outermost `AuthorizationBehavior` maps the exact CLR request type to one of nine permissions; requires a valid actor and tenant; rejects System; exact Actor + Tenant + Permission grant; deny/unavailable fail closed | Missing operation permission, unmapped requests, wrong actor/tenant grants, System actors, unavailable authority | `Apis/Inventory/nShop.Inventory.Application/Authorization/AuthorizationBehavior.cs`; `InventoryAuthorizer.cs`; `InventoryRequestAuthorizationMap.cs` |
 | 0 | Missing or malformed claim → `Guid.Empty`; never throws | Ambiguity: "no tenant" has exactly one representation | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs` |
-| 1 | Every handler checks `HasValidTenant` first; failure maps to gRPC `PermissionDenied` | Authenticated principals without a tenant | `Apis/Inventory/nShop.Inventory.Application/Handlers/InventoryHandler.cs:9-11`; `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:183-187` |
+| 1 | Every handler checks `HasValidTenant` first; failure maps to gRPC `PermissionDenied` | Authenticated principals without a tenant | `Apis/Inventory/nShop.Inventory.Application/Handlers/InventoryHandler.cs:9-19`; `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:193-194` |
 | 2 | Repositories pass `TenantId` explicitly, including in `FOR UPDATE` raw SQL and advisory-lock keys | Logic that forgets the filter; raw SQL | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/StockBalanceRepository.cs:32-45`; `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/StockReservationRepository.cs:17-27` |
 | 3 | `HasQueryFilter(e => e.TenantId == _tenantContext.TenantId)` on balances, reservations, movements, and idempotency records | A future query that omits the predicate | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:29-36` |
 | 4 | `ValidateTrackedChanges` on every `SaveChanges` overload: an empty context or a mismatched entity tenant throws. Movements are also immutable. It inspects only **tracked** entries, so set-based writes (`ExecuteUpdate`/`ExecuteDelete`, `ExecuteSql`) bypass it. | Cross-tenant writes through the change tracker; a background caller with no tenant writing tenant data | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:79-106` |
@@ -79,14 +82,14 @@ flowchart LR
 
   So the security boundary for raw SQL rests on the **explicit** predicates; the global filter is a second layer only
   for the two entity-typed `FromSql` queries.
-- **Query filters also apply to `FromSqlInterpolated` (Inferred + Test-asserted).** EF documents that it treats a
-  `FromSql` query as a subquery and composes LINQ over it; model-level filters are part of that composition, so the
-  `FOR UPDATE` lookups are double-filtered. The EF query-filter page does not state the `FromSql` case explicitly, so
-  this is Inferred from EF's composition model, and the cross-tenant `FOR UPDATE` test asserts the outcome (Docker, not
-  run): `StockBalanceGetForUpdate_DoesNotExposeOrChangeAnotherTenantsRow`
-  (`Tests/nShop.Inventory.IntegrationTests/InventoryPersistenceTests.cs:215`). Even if the filter were not composed,
-  the explicit `tenant_id = {tenantId}` predicate (where `tenantId` is the handler's `TenantId`, i.e. the claim) would
-  still confine the lock.
+- **`FromSqlInterpolated` global-filter composition is Inferred/External.** EF documents that it treats a `FromSql`
+  query as a subquery and composes LINQ over it; model-level filters may therefore double-filter, but the EF
+  query-filter page does not state the `FromSql` case explicitly. The cross-tenant `FOR UPDATE` test
+  `StockBalanceGetForUpdate_DoesNotExposeOrChangeAnotherTenantsRow`
+  (`Tests/nShop.Inventory.IntegrationTests/InventoryPersistenceTests.cs:215`) passes the same tenant explicitly to
+  the context and repository query; it proves the cross-tenant row is not exposed/changed, **not** that EF's global
+  query filter composed over `FromSqlInterpolated` in isolation. Even if the filter is not composed, the explicit
+  `tenant_id = {tenantId}` predicate (where `tenantId` is the handler's `TenantId`, i.e. the claim) confines the lock.
 - **Set-based writes bypass layer 4 (Observed).** `ExecuteUpdateAsync` is used only on `OutboxMessages`
   (`Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/OutboxMessageRepository.cs:55-66`,
     `:80-94`), which has no tenant. A future `ExecuteUpdate` on a tenant-owned entity would still be confined by the
@@ -102,8 +105,9 @@ flowchart LR
   messages. It writes only outbox rows, which layer 4 does not check. The integration events carry `TenantId` in the
   payload (`Apis/Inventory/nShop.Inventory.Application/IntegrationEvents/StockReservedIntegrationEvent.cs:27`), so
   `inventory.events` is a **shared multi-tenant topic** and every consumer must filter by tenant.
-- **Error mapping hides internals.** Unknown exceptions become `Internal` with a generic message, and validation errors
-  return only enum names (`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:166-171`).
+- **Error mapping hides internals.** Unknown exceptions become `Internal` with a generic message
+  (`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:171-175`), and validation errors return only enum names
+  (`:199-203`).
 
 **Tests (2026-12-15):** latest accepted A4 closure evidence after tenant-claim uniqueness hardening (commit `503bd05`) is `nShop.Inventory.UnitTests` 184/184 and `nShop.Inventory.IntegrationTests` 162/162 passed (including the Docker/Testcontainers suite). Historical A4-4B run (commit `aeb0c340`): UnitTests 184/184 and IntegrationTests 145/145 passed. The fake-auth `InventoryGrpcTests` use the header-driven
 `InventoryTestAuthenticationHandler`; the separate `RealJwtInventoryGrpcTests` exercise the real JwtBearer pipeline
@@ -117,8 +121,8 @@ blocked by the authority/grant governance decisions listed in §2.5.
 ### 2.3 Fail-fast configuration vs development defaults
 
 **Observed:** outside Development, startup throws when `Authority` or `Audience` is missing
-(`Apis/Inventory/nShop.Inventory.Api/Program.cs:18-26`). In **every** environment, a configured `Authority` that is not
-an absolute HTTPS URL also throws (`Apis/Inventory/nShop.Inventory.Api/Program.cs:28-33`; this check is not gated on
+(`Apis/Inventory/nShop.Inventory.Api/Program.cs:19-27`). In **every** environment, a configured `Authority` that is not
+an absolute HTTPS URL also throws (`Apis/Inventory/nShop.Inventory.Api/Program.cs:29-34`; this check is not gated on
 the environment). `RequireHttpsMetadata` is not set, so JwtBearer keeps its default (`true`) and refuses to fetch
 discovery metadata over HTTP. `ValidIssuer` is not set either: with an `Authority`, the issuer and signing keys come
 from the authority's discovery document (Vendor Documented, ASP.NET Core JwtBearer). Startup checks are covered by
@@ -286,7 +290,7 @@ sequenceDiagram
 ```
 
 Returning `NotFound` rather than `PermissionDenied` for another tenant's resources avoids an existence oracle.
-**Observed** in the test's assertion (`InventoryGrpcTests.cs:256-258`).
+**Observed** in the test's assertion (`InventoryGrpcTests.cs:263-293`; `NotFound` at `:288`).
 
 ## 7. Design patterns and principles
 

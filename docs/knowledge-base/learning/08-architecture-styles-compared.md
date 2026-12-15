@@ -2,7 +2,7 @@
 
 > **Topic:** Two bounded contexts, two architectures: when each fits, what each costs · **Difficulty:** Advanced · **Estimated study time:** 2–3 hours
 > **Components:** Catalog (API, `Catalog.Abstractions`, relay, SyncService, read models), Inventory (Domain → Application → Infrastructure → Api), `nShop.Core` (shared kernel), clients
-> **Last verified:** 2026-12-14 · **Status:** Verified (static: project references, folder structure, and dependency direction were checked in `*.csproj` and source). This topic synthesizes evidence from Topics 01–07 and 09–11.
+> **Last verified:** 2026-12-14 (Batch 1 dependency/prerequisite correction 2026-12-15) · **Status:** Verified for static project-reference/folder/dependency review in the 2026-12-14 Phase 3 session; this topic synthesizes evidence from Topics 01–07 and 09–11. Not learner mastery or production readiness.
 > **Related:** [AI architecture](../ai/architecture.md) · [AI repository-map § Project reference graph](../ai/repository-map.md#project-reference-graph) · [Topic 04](./04-event-sourcing-and-cqrs.md) · [Topic 05](./05-transactional-outbox.md) · [Topic 06](./06-concurrency-control.md) · [Learning index](./README.md)
 
 ---
@@ -17,7 +17,10 @@
 4. Compare operational cost, testability, and failure surface using evidence from earlier topics.
 5. Argue alternatives for each context without defaulting to "more modern".
 
-**Prerequisites:** Topics 04 and 05; ideally 01 and 06.
+**Mandatory prerequisites:** [Topic 04](./04-event-sourcing-and-cqrs.md) and [Topic 05](./05-transactional-outbox.md).
+
+**Recommended background:** [Topic 01](./01-projection-idempotency-ordering-consistency.md) and [Topic 06](./06-concurrency-control.md)
+for the read-model and concurrency trade-offs compared here.
 
 ---
 
@@ -64,10 +67,11 @@ flowchart TB
 **Inventory follows the dependency rule.**
 
 - `nShop.Inventory.Domain` has **no** project or package references (`Apis/Inventory/nShop.Inventory.Domain/nShop.Inventory.Domain.csproj`).
-- The application layer references only the domain, `nShop.Core`, and MediatR
+- The application layer references the domain, `nShop.Core`, `nShop.Security.Abstractions`, and MediatR
   (`Apis/Inventory/nShop.Inventory.Application/nShop.Inventory.Application.csproj`). It defines ports such as
   `IOutboxMessageRepository` and `IInventoryTenantContext`
-  (`Apis/Inventory/nShop.Inventory.Application/Abstractions/IOutboxMessageRepository.cs`).
+  (`Apis/Inventory/nShop.Inventory.Application/Abstractions/IOutboxMessageRepository.cs`). The authorization policy
+  itself remains Inventory-owned; the shared project supplies execution-context primitives (see Topic 09).
 - Infrastructure implements the ports with EF Core and Kafka. The API composes everything and owns the
   HTTP-specific tenant context.
 - Inventory uses only `nShop.Core.IntegrationEvent` from the shared kernel (8 `using` directives, all for that

@@ -2,7 +2,7 @@
 
 > **Topic:** Reliable event publishing from a relational write model · **Difficulty:** Advanced (§2.6 ordering and §10 lease analysis are Expert) · **Estimated study time:** 5–7 hours including exercises
 > **Components:** `nShop.Inventory.Application/Handlers`, `nShop.Inventory.Infrastructure/Persistence`, `nShop.Inventory.Infrastructure/Publishing`, `nShop.Infrastructure.EventBus.Kafka`
-> **Last verified:** 2026-12-14 · **Status:** Verified (static trace of every handler and the publisher; unit tests run; in-process harness for the Kafka/serialization boundary). **PostgreSQL locking and lease behavior was NOT executed in this session:** the Docker-based tests that cover it were inspected but not run. Phase 4 reviewed.
+> **Last verified:** 2026-12-14 (Batch 1 status/prerequisite clarification 2026-12-15) · **Status:** Verified for source review, recorded unit tests, and the in-process Kafka/serialization harness in the 2026-12-14 Phase 3 session. **PostgreSQL locking and lease behavior was NOT executed in that session:** Docker/Testcontainers tests were inspected but not run. A later accepted A4 closure record (2026-12-15, commit `503bd05`) reports Inventory IntegrationTests 162/162 including Docker/Testcontainers; that record was not rerun by Batch 1 and does not individually verify every item here. This is not learner mastery or production readiness.
 > **Related:** [AI: inventory](../ai/services/inventory.md) · [AI: known-limitations](../ai/known-limitations.md) · [ConcurrencyStrategy.md](../../../Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md) (the authors' design note) · [Topic 01](./01-projection-idempotency-ordering-consistency.md) · [Topic 06](./06-concurrency-control.md) (concurrency across all stores) · [Topic 07](./07-idempotent-apis.md) (retry safety of every RPC) · [Learning index](./README.md)
 >
 > **Scope note.** This topic is the in-depth home for the Inventory **outbox, publisher, leases, fencing, quarantine,
@@ -22,11 +22,15 @@ The labels are the same as in Topic 01. Two of them have a specific meaning here
   PostgreSQL**, because a fake cannot provide real lock semantics. It also uses a **fake `IProducer`**, so it proves
   what `KafkaEventBus` and the deserializer do, not what a real broker or the real Confluent producer does.
 
-Phase 4 vocabulary: Runtime-confirmed = Runtime Verified (in-process harness only, never an integration test);
-Observed = Statically Verified; External = Vendor Documented; Inference = Inferred. **No PostgreSQL behavior in this
-topic is runtime-verified:** it is either Vendor Documented, Statically Verified, or Test-asserted (Docker, not run).
+Evidence semantics: Runtime-confirmed = in-process harness with documented fakes (never an integration test);
+Observed = source-read; External = vendor documented; Inference = reasoned but not demonstrated. **In the recorded
+2026-12-14 Phase 3 session, no PostgreSQL behavior in this topic was runtime-executed:** it was Vendor Documented,
+Statically Verified, or Test-asserted (Docker, not run). The later accepted A4 closure record (2026-12-15, commit
+`503bd05`, Inventory IntegrationTests 162/162 including Docker/Testcontainers) is separate historical/later evidence,
+not a rerun by Batch 1.
 
-Unit tests run in this session: `nShop.Inventory.UnitTests`, 58/58 passed.
+Unit tests in the recorded 2026-12-14 session: `nShop.Inventory.UnitTests`, 58/58 passed (historical snapshot; the
+latest accepted A4 closure record reports 184/184).
 
 ---
 
@@ -46,7 +50,10 @@ Unit tests run in this session: `nShop.Inventory.UnitTests`, 58/58 passed.
 9. Contrast Inventory's outbox with Catalog's **event-store relay** (Topic 01). They solve the same problem with
    different sources of truth.
 
-**Prerequisites:** SQL transactions; basic PostgreSQL locking; Kafka producer basics; [Topic 01 §2.2–2.4](./01-projection-idempotency-ordering-consistency.md#22-delivery-semantics) (delivery semantics and ordering).
+**Mandatory prerequisites:** SQL transactions; basic PostgreSQL locking; Kafka producer basics; [Topic 01 §2.2–2.4](./01-projection-idempotency-ordering-consistency.md#22-delivery-semantics) (delivery semantics and ordering).
+
+**Recommended background:** Topic 06 concurrency control (locks/isolation) and basic outbox/CDC concepts; the SQL,
+PostgreSQL, and Kafka producer fundamentals are external prerequisites, not taught in full by this topic.
 
 ---
 
@@ -318,7 +325,7 @@ contract explicitly (`ConcurrencyStrategy.md:41-45`).
 
 | Concern | Component | Source |
 | --- | --- | --- |
-| Entry point and error mapping | `InventoryGrpcService` | `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:152-205` |
+| Entry point and error mapping | `InventoryGrpcService` | `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:153-213` |
 | Tenant source | `HttpInventoryTenantContext` (`tenant_id` claim) | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs:9-23` |
 | Unit of work and transaction | `InventoryDbContext : IInventoryUnitOfWork` | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:67-77` |
 | Write guards | `ValidateTrackedChanges` (tenant ownership, immutable movements) | `InventoryDbContext.cs:79-106` |
@@ -413,7 +420,7 @@ sequenceDiagram
     G-->>C: StockReservationResponse
 ```
 
-Evidence: `ReserveStockCommandHandler.cs:22-91`. Error mapping: `InventoryGrpcService.cs:183-205`.
+Evidence: `ReserveStockCommandHandler.cs:22-91`. Error mapping: `InventoryGrpcService.cs:188-213`.
 
 ### 6.2 Outbox publishing (happy path, failure, quarantine)
 
@@ -702,7 +709,7 @@ outbox replacement, which it is not.
 
 ### 13.1 Catalog relay vs. Inventory outbox (the same problem, different sources of truth)
 
-| Aspect | Catalog (Topic 01 / planned Topic 02) | Inventory (this topic) |
+| Aspect | Catalog (Topic 01 / Topic 02) | Inventory (this topic) |
 | --- | --- | --- |
 | Source of truth | EventStoreDB stream. **The event *is* the state**, so there is no separate outbox: the event store acts as the outbox. | PostgreSQL rows. The event is a *derived* row written alongside the state. |
 | Atomicity | A single append (`EventStoreDBRepository`) | A single DB transaction including the outbox row |
@@ -725,13 +732,13 @@ the same thing.
 - **Topic 01, consumer side.** Everything Topic 01 says about idempotent `apply`, revision guards, and the difference
   between poison and outage applies to any future consumer of `inventory.events`. Here, the absence of a sequence
   number would prevent the revision-guard technique.
-- **Event sourcing (planned Topic 04).** An event-sourced aggregate has no dual write for its *own* state, but it still
+- **[Topic 04: Event sourcing](./04-event-sourcing-and-cqrs.md).** An event-sourced aggregate has no dual write for its *own* state, but it still
   needs a relay for *integration* events.
-- **Kafka delivery guarantees (planned Topic 03).** Producer idempotence covers W4 only. Exactly-once semantics need
+- **[Topic 03: Kafka delivery guarantees](./03-kafka-consumers-retry-dlq.md).** Producer idempotence covers W4 only. Exactly-once semantics need
   transactions *and* a Kafka-native source.
 - **Distributed transactions.** The outbox is the practical alternative to 2PC/XA across a DB and a broker. It trades
   atomic visibility for eventual consistency plus consumer idempotency.
-- **Database concurrency (planned Topic 06).** §2.4 is a compact case study of advisory locks, row locks, and lock ordering.
+- **[Topic 06: Database concurrency](./06-concurrency-control.md).** §2.4 is a compact case study of advisory locks, row locks, and lock ordering.
 
 ---
 
@@ -842,7 +849,7 @@ the payload's EventId (§13.1).</details>
 [AI: inventory](../ai/services/inventory.md) · [AI: messaging-map](../ai/messaging-map.md) ·
 [AI: known-limitations](../ai/known-limitations.md) (KL-21…KL-25, KL-31, KL-37, KL-38) ·
 [ConcurrencyStrategy.md](../../../Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md) ·
-planned Topics 02, 03, 04, 06, and 07 in the [learning index](./README.md).
+Topics 02, 03, 04, 06, and 07 in the [learning index](./README.md).
 
 **External references** (the vendor behavior used above is marked External):
 

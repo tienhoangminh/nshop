@@ -2,7 +2,7 @@
 
 > **Topic:** CQRS read-model projection under at-least-once delivery · **Difficulty:** Advanced (some sections are Expert) · **Estimated study time:** 4–6 hours including exercises
 > **Components:** `nShop.Catalog.Api/Publishing` (projection relay), `nShop.Infrastructure.KafkaPullService`, `nShop.Catalog.SyncService*`, `nShop.Core/Projection*`
-> **Last verified:** 2026-12-14 · **Status:** Verified (static trace plus an in-process runtime harness; no real MongoDB, Elasticsearch, Redis, or Kafka broker was used; Docker-only tests not run) · Phase 4 reviewed
+> **Last verified:** 2026-12-14 (Batch 1 status/prerequisite clarification 2026-12-15) · **Status:** Verified for source review and in-process harness evidence in the 2026-12-14 Phase 3 session; no real MongoDB, Elasticsearch, Redis, Kafka, or EventStoreDB was exercised and Docker-only tests were not run in that session. This is not learner mastery or production readiness.
 > **Related:** [AI: catalog-projection](../ai/services/catalog-projection.md) · [AI: catalog-relay](../ai/services/catalog-relay.md) · [AI: known-limitations](../ai/known-limitations.md) · [Topic 02](./02-reliable-event-relay.md) (authoritative for relay internals) · [Topic 03](./03-kafka-consumers-retry-dlq.md) (authoritative for consumer mechanics) · [Learning index](./README.md)
 
 This topic is authoritative for **what the projection handlers do** under duplicates, reordering, gaps, and partial
@@ -15,15 +15,16 @@ duplicates or reordering; consumer poll/commit/rebalance mechanics likewise.
 | --- | --- |
 | **Observed** | Read directly in the source at the cited `path:line`. |
 | **Runtime-confirmed (Sx)** | Reproduced by running production code in the verification harness [`tools/verification/topic-01-projection`](../tools/verification/topic-01-projection/Program.cs). Only the Kafka client, the MongoDB driver results, and the network stores are faked. `Sx` is the scenario ID. |
-| **Test-confirmed** | Asserted by an existing repository test that was run in this session (`nShop.Catalog.SyncService.Tests`: 56/56 passed). |
+| **Test-confirmed** | Asserted by an existing repository test that actually ran and passed (`nShop.Catalog.SyncService.Tests`: 56/56 passed on 2026-12-14, non-Docker/fake scope). Execution date/scope matter; see [index evidence semantics](./README.md#evidence-labels-authoritative-definition). |
 | **External** | Behavior of a third-party product, taken from vendor documentation. Not tested here. |
 | **Inference** | Reasoned from code plus external semantics. Not reproduced. |
 | **Unverified** | Plausible, but not supported by evidence gathered here. |
 | **Test-asserted (Docker, not run)** | An existing Docker/Testcontainers test asserts it, but the test was **not executed** here. Static evidence about the test only. |
 
-Phase 4 vocabulary mapping: Runtime-confirmed and Test-confirmed = *Runtime Verified* (scope: in-process harness with
-fakes, or non-Docker unit tests; **not** integration tests); Observed = *Statically Verified*; External = *Vendor
-Documented*; Inference = *Inferred*.
+Runtime-confirmed and Test-confirmed both describe evidence from an executed run, but at different scopes (in-process
+harness with documented fakes vs executed test); neither proves real-infrastructure behavior by itself. Observed =
+source-read evidence; External = vendor-documented; Inference = reasoned but not demonstrated. Document status is
+separate from learner mastery; see [index status/evidence semantics](./README.md#status-and-evidence-semantics).
 
 Harness results from the 2026-12-14 run: 15/15 scenarios confirmed. Re-run them with
 `dotnet restore --configfile nuget.config; dotnet run --no-restore` inside the harness folder.
@@ -49,12 +50,15 @@ After this topic you should be able to:
 8. Evaluate alternative designs (revision-guarded writes, per-sink consumer groups, catch-up subscriptions with atomic
    checkpoints, an inbox table) by cost and benefit.
 
-**Prerequisites:**
+**Mandatory prerequisites:**
 
 - Basic Kafka: topics, partitions, consumer groups, offsets.
-- Event-sourcing basics: streams and revisions. See [AI: catalog-write](../ai/services/catalog-write.md).
+- Event-sourcing basics: streams and revisions ([Topic 04](./04-event-sourcing-and-cqrs.md); overview in [AI: catalog-write](../ai/services/catalog-write.md)).
 - C# `async`/`await` and `Task.WhenAll`.
 - MongoDB update operators.
+
+**Recommended background:** basic EventStoreDB persistent-subscription and Kafka consumer mechanics (covered in
+Topics 02 and 03 after this topic's delivery/ordering concepts).
 
 ---
 
@@ -468,7 +472,7 @@ stateDiagram-v2
   DLQ --> Reconnect: DLQ produce failed (offset not committed)
   Commit --> [*]: commit succeeded
   Commit --> Reconnect: commit throws (offset not committed)
-  Reconnect --> [*]: close consumer, wait 1 s, rejoin; message redelivered
+  Reconnect --> [*]: close consumer, wait 1 s, rejoin, message redelivered
 ```
 
 Sources: `KafkaPullServiceWorker.cs:110-198`, `:200-265`, and `:267-279` (commit), with the reconnect loop at `:41-78`.
@@ -867,7 +871,7 @@ DLQ envelope's `exceptionType` and `failureCategory` (KL-35).</details>
 - [AI: catalog-projection](../ai/services/catalog-projection.md) (navigation) · [AI: catalog-relay](../ai/services/catalog-relay.md) · [AI: known-limitations](../ai/known-limitations.md) (KL-11…KL-17, KL-32…KL-36)
 - [Topic 05: Transactional outbox](./05-transactional-outbox.md): the producer-side counterpart; see its §13.1 for a
   comparison of Catalog's relay with Inventory's outbox.
-- Planned topics: 02 *Reliable event relay* and 03 *Kafka consumers, retry, and DLQ* ([learning index](./README.md)).
+- [Topic 02: Reliable event relay](./02-reliable-event-relay.md) and [Topic 03: Kafka consumers, retry, and DLQ](./03-kafka-consumers-retry-dlq.md) (relay/consumer mechanics; read after this topic's delivery/ordering foundations).
 - Operations: [CATALOG-RELAY-OPERATIONS.md](../../../Apis/Catalog/CATALOG-RELAY-OPERATIONS.md)
 
 **External references.** These are theory; the vendor behavior cited above is marked External.

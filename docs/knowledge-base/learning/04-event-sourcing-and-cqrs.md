@@ -2,7 +2,7 @@
 
 > **Topic:** Aggregates persisted as event streams; separate read models · **Difficulty:** Intermediate (§2.5–2.7 are Advanced) · **Estimated study time:** 3–4 hours
 > **Components:** `Apis/Catalog/nShop.Catalog.Abstractions/Aggregates/*`, `DomainEvents/*`, `Infrastructure/EventStore/nShop.Infrastructure.EventStore.EventStoreDB/EventStoreDBRepository.cs`, `nShop.Core/SeedWork/*`, `nShop.Core/Default*Mapper.cs`, `Apis/Catalog/nShop.Catalog.Api/Handlers/*`
-> **Last verified:** 2026-12-14 · **Status:** Verified — mostly Statically Verified ("Observed"); Runtime Verified only by the non-Docker tests `CategoryDataIntegrityTests` (4/4) and `CatalogApiMappingTests`. `EventStoreDBTests` (KurrentDB, Docker) is Test-asserted (Docker, not run). Phase 4 reviewed.
+> **Last verified:** 2026-12-14 (Batch 1 prerequisite/technical/status clarification 2026-12-15) · **Status:** Verified for source review and recorded non-Docker test evidence in the 2026-12-14 Phase 3 session (`CategoryDataIntegrityTests` 4/4 and `CatalogApiMappingTests`); `EventStoreDBTests` (KurrentDB, Docker) was not run in that session. This is not learner mastery or production readiness.
 > **Related:** [AI: catalog-write](../ai/services/catalog-write.md) · [Topic 02](./02-reliable-event-relay.md) (why the store doubles as the outbox) · [Topic 01](./01-projection-idempotency-ordering-consistency.md) (the read side) · [Topic 06](./06-concurrency-control.md) (optimistic vs pessimistic) · [Learning index](./README.md)
 
 ---
@@ -19,10 +19,13 @@
 6. Separate the CQRS pieces in Catalog: command model, event store, relay, projections, query API.
 7. Weigh event sourcing against the state-based approach used by Inventory (setting up Topic 08).
 
-**Prerequisites:** practical .NET service experience (MediatR request handlers, gRPC services, `System.Text.Json`),
-basic DDD (aggregates, invariants), and C# pattern matching (`switch` on types). No prior event-sourcing knowledge is
-assumed. This is the recommended first topic: later topics are referenced only as optional deep dives, and every
-term below is defined before it is used.
+**Mandatory prerequisites:** practical .NET service experience (MediatR request handlers, gRPC services,
+`System.Text.Json`), basic DDD (aggregates/invariants), and C# pattern matching (`switch` on types). No prior
+event-sourcing knowledge is assumed. This is the recommended first applied topic: later topics are referenced only as
+optional deep dives, and every term below is defined before it is used.
+
+**Recommended background:** relational/database basics and basic distributed-concurrency vocabulary; the topic focuses
+on Catalog's event-store implementation and replay trade-offs.
 
 **Key terms**
 
@@ -174,9 +177,10 @@ decisions based on incomplete state (KL-41).
 This looks like a tolerant-reader choice, but it is silent: nothing is logged. Contrast the projection relay, which
 **parks** an unresolvable type that is still in the Catalog namespace
 (`Apis/Catalog/nShop.Catalog.Api/Publishing/ProjectionEventRelayHandler.cs:70-77`; Topic 02 §2.8). The two
-components disagree on how to treat the same condition. (A class moved *out of* the `nShop.Catalog.DomainEvents`
-namespace is worse: the relay's prefix check classifies it as not Catalog-owned and acknowledges it silently,
-`:60-66`.)
+components disagree on how to treat the same condition. (If a class is moved *out of* `nShop.Catalog.DomainEvents`,
+old persisted events retain the old Catalog namespace and become unresolvable, so both relays park them; **new**
+events written under the moved namespace no longer match the Catalog namespace prefix and are acknowledged as foreign
+by the relay classifier, `:60-66`.)
 
 ### 2.7 `FindAsync`'s `version` parameter means "start from"
 
@@ -354,7 +358,7 @@ creates a second product** (KL-43; Topic 07).
 | --- | --- | --- |
 | Concurrent publish | One append wins; the other throws `WrongExpectedVersionException`, which escapes as gRPC `Unknown` | Observed + Vendor Documented (status); repository-level conflict Test-asserted (Docker, not run) |
 | An event class renamed within its namespace | New events use the new name. Historical events with the old name become unknown: aggregate loads skip them silently (§2.6, KL-41), and the relay parks them if it ever re-reads them (replay or reset) | Observed |
-| An event class moved out of `nShop.Catalog.DomainEvents` | As above for loads; the relay acknowledges old-name events as "not Catalog-owned" without publishing them | Observed |
+| An event class moved out of `nShop.Catalog.DomainEvents` | Old persisted events retain the old Catalog namespace and become unresolvable: aggregate loads skip them while `Version` advances, and the relay **parks** them. New events written under the moved namespace no longer match the Catalog prefix and are acknowledged as not Catalog-owned | Observed |
 | An event property renamed | Old events load with the new property at its default value; no error anywhere | Observed + Vendor Documented (STJ default) |
 | A rule tightened in `Apply` | Old streams may throw on load | Inference |
 | `CreateProduct` retried after a timeout | Duplicate product | Observed |

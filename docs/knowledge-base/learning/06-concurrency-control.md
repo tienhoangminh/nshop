@@ -2,7 +2,7 @@
 
 > **Topic:** How nShop prevents lost updates, oversell, double processing, and deadlocks · **Difficulty:** Advanced · **Estimated study time:** 3–4 hours
 > **Components:** `EventStoreDBRepository` (optimistic), Inventory repositories and handlers (pessimistic), MongoDB root creation (unique index), outbox claims (`SKIP LOCKED` + leases), Kafka partition ownership, the EventStoreDB subscription group
-> **Last verified:** 2026-12-14 · **Status:** Statically verified (Observed). The Inventory unit tests (58/58, run) use fakes and do not exercise database locks; every database-level concurrency behavior is **Test-asserted (Docker, not run)**. Deadlock-freedom is an Inference from lock-order analysis. Phase 4 reviewed.
+> **Last verified:** 2026-12-14 (Batch 1 status/prerequisite clarification 2026-12-15) · **Status:** Source-reviewed and statically verified (Observed) in the 2026-12-14 Phase 3 session. Inventory unit tests (58/58 recorded then) use fakes and do not exercise database locks; database-level concurrency behavior was **Test-asserted (Docker, not run in that session)**. Deadlock-freedom is an Inference from lock-order analysis. A later accepted A4 closure record (2026-12-15, commit `503bd05`) reports Inventory IntegrationTests 162/162 including Docker/Testcontainers; Batch 1 did not rerun it. Not learner mastery or production readiness.
 > **Related:** this topic is the authoritative home for the Inventory lock hierarchy, isolation, and deadlock analysis (§2.4) · [Topic 04](./04-event-sourcing-and-cqrs.md) (revisions) · [Topic 07](./07-idempotent-apis.md) (idempotency built on these locks) · [Topic 05](./05-transactional-outbox.md) (outbox claims and leases) · [Topic 01](./01-projection-idempotency-ordering-consistency.md) · [Learning index](./README.md)
 
 ---
@@ -17,8 +17,10 @@
 4. Reason about lock duration, contention on hot keys, waits without timeouts, and lock ordering.
 5. Identify the missing second line of defense (version tokens) and when it matters.
 
-**Prerequisites:** Topic 04 §2.3 (stream revisions). Basic SQL transactions. Topic 05 is **not** required: this topic
-comes before it in the roadmap and explains the Inventory locks itself.
+**Mandatory prerequisites:** [Topic 04 §2.3](./04-event-sourcing-and-cqrs.md#23-revisions-and-version) (stream revisions) and basic SQL transactions.
+
+**Recommended background:** basic PostgreSQL isolation/locking concepts. Topic 05 is **not** required: this topic
+explains the Inventory locks itself and is placed before the outbox/idempotency application topics in the learning path.
 
 ---
 

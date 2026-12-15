@@ -1,6 +1,6 @@
 # Catalog Write Side (gRPC → MediatR → Aggregates → EventStoreDB)
 
-> Topic: Catalog commands and reads · Components: `nShop.Catalog.Api`, `nShop.Catalog.Abstractions`, `nShop.Infrastructure.EventStore.EventStoreDB`, `nShop.Core` · Last verified: 2026-12-14 · Status: Verified
+> Topic: Catalog commands and reads · Components: `nShop.Catalog.Api`, `nShop.Catalog.Abstractions`, `nShop.Infrastructure.EventStore.EventStoreDB`, `nShop.Core` · Last verified: 2026-12-14 (Batch 1 test-metadata clarification 2026-12-15) · Status: Verified for source/recorded non-Docker evidence; Batch 1 did not rerun tests
 > Related: [catalog-relay](./catalog-relay.md) (what happens after an append), [catalog-projection](./catalog-projection.md) (where reads come from), [known-limitations](../known-limitations.md)
 
 ## Responsibility and boundaries
@@ -125,7 +125,7 @@ For all keys, see [configuration-map](../configuration-map.md).
 | --- | --- | --- |
 | `Tests/nShop.Catalog.IntegrationTests/Grpc/CatalogApiMappingTests.cs` | RPC → command mapping, status mapping, unimplemented RPCs | no |
 | `Tests/nShop.Catalog.IntegrationTests/EventStoreDB/EventStoreDBTests.cs` | Append/read, replay, stale expected revision | yes (KurrentDB) |
-| `Tests/nShop.Catalog.IntegrationTests/CategoryDataIntegrityTests.cs` | Category tenant/parent/slug round-trip, legacy empty parent | partly |
+| `Tests/nShop.Catalog.IntegrationTests/CategoryDataIntegrityTests.cs` | Category tenant/parent/slug round-trip, legacy empty parent | no (fakes/AutoMapper only) |
 | `Tests/nShop.Catalog.IntegrationTests/DependencyInjection/CatalogDependencyRegistrationTests.cs` | Every handler and validator resolves | no |
 
 **Gaps:** no tests cover aggregate invariants directly, handler error paths for publish/unpublish, or concurrency on

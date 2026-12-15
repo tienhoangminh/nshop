@@ -2,7 +2,7 @@
 
 > **Topic:** Turning 48 verified limitations into a defensible, ordered plan · **Difficulty:** Expert · **Estimated study time:** 2–3 hours
 > **Components:** All. The source of truth is [AI known-limitations](../ai/known-limitations.md) (KL-01…KL-48).
-> **Last verified:** 2026-12-14 · **Status:** Verified as a synthesis. Every KL's evidence level is taken from its `Basis` column; classifications were re-checked against code where doubtful; effort sizes are **Inference** (relative S/M/L, no time estimates) · Phase 4 reviewed
+> **Last verified:** 2026-12-14 (Batch 1 prerequisite/status clarification 2026-12-15) · **Status:** Verified as a synthesis for source/evidence review. Every KL's evidence level is taken from its `Basis` column (reconciled with current/ historical verification notes in the topic index where applicable); classifications were re-checked against code where doubtful; effort sizes are **Inference** (relative S/M/L, no time estimates). This synthesis is not learner mastery or a production-readiness assessment.
 > **Related:** [Topic 08](./08-architecture-styles-compared.md) (where complexity landed) · [AI change-impact-guide](../ai/change-impact-guide.md) · [Learning index](./README.md)
 
 ---
@@ -17,7 +17,9 @@
 4. Recognize decisions that should be **accepted and documented** rather than "fixed".
 5. Present a debt plan that a staff engineer could defend to both engineers and product owners.
 
-**Prerequisites:** most earlier topics; at minimum 01, 02, 05, and 08.
+**Mandatory prerequisites:** [Topic 01](./01-projection-idempotency-ordering-consistency.md), [Topic 02](./02-reliable-event-relay.md), [Topic 05](./05-transactional-outbox.md), and [Topic 08](./08-architecture-styles-compared.md).
+
+**Recommended background:** the remaining applied topics (03, 04, 06, 07, 09, 10, 11), especially Topic 11 for test-evidence limits and Topic 09 for the Production authorization blockers cited here.
 
 ---
 

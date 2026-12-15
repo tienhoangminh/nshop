@@ -1,6 +1,6 @@
 # Build, Test, and Run
 
-> Topic: How to build, test, and run locally · Last verified: 2026-12-14 · Status: Partially verified. Every non-Docker suite was run on 2026-12-14 (188 executions, all passing; see below). The full solution build and the Docker suites were not run.
+> Topic: How to build, test, and run locally · Last verified: 2026-12-15 (Batch 1 evidence clarification; session facts 2026-12-14) · Status: Partially verified. Historical 2026-12-14 Phase 3 session: every non-Docker suite was run (188 executions, all passing; see below). The full solution build and Docker suites were not run in that session. Later accepted A4 closure evidence (2026-12-15) is recorded separately; Batch 1 did not rerun builds or tests.
 > Related: [configuration-map](./configuration-map.md), [repository-map](./repository-map.md)
 
 ## Facts
@@ -63,4 +63,6 @@ The same approach was verified for the other non-Docker suites (2026-12-14):
 | `Tests/nShop.Security.Abstractions.Tests` | 28/28 |
 | `Tests/nShop.Catalog.IntegrationTests` with a filter excluding `EventStoreDBTests` and `PersistentSubscriptionRelayIntegrationTests` | 42/42, plus `CategoryDataIntegrityTests` 4/4 |
 
-Docker was not available, so the Testcontainers-based tests remain unverified.
+Docker was not available in the historical 2026-12-14 session, so the Testcontainers-based tests were not run there.
+Later accepted A4 closure evidence (2026-12-15; commit `503bd05`): Inventory UnitTests 184/184 and IntegrationTests
+162/162 including Docker/Testcontainers; historical A4-4B run 145/145. These A4 records were not rerun by Batch 1.

@@ -1,6 +1,6 @@
 # Inventory Service
 
-> Topic: Stock balances, reservations, movements, idempotency, outbox, operation authorization · Components: `nShop.Inventory.{Api,Application,Domain,Infrastructure,Client}` · Last verified: 2026-12-15 (A4 authorization closure cleanup) · Status: Verified
+> Topic: Stock balances, reservations, movements, idempotency, outbox, operation authorization · Components: `nShop.Inventory.{Api,Application,Domain,Infrastructure,Client}` · Last verified: 2026-12-15 (A4 authorization closure cleanup; Batch 1 technical/evidence clarification) · Status: Verified for source/A4-recorded evidence; Batch 1 did not rerun tests
 > Related: [ConcurrencyStrategy.md](../../../../Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md) (authoritative design note), [Inventory README](../../../../Apis/Inventory/nShop.Inventory.Api/README.md) (API contract and authentication), [data-stores](../data-stores.md), [messaging-map](../messaging-map.md)
 
 ## Responsibility and boundaries
@@ -55,7 +55,7 @@
 
 | Type | Location | Invariants |
 | --- | --- | --- |
-| `StockBalance` | `Apis/Inventory/nShop.Inventory.Domain/StockBalance.cs` | `Available = OnHand − Reserved`. You cannot reserve more than is available, or release or fulfill more than is reserved. A movement must not leave on-hand below reserved (`ApplyMovement` `:116-140`). Every mutation returns a `StockMovement`. |
+| `StockBalance` | `Apis/Inventory/nShop.Inventory.Domain/StockBalance.cs` | `Available = OnHand − Reserved`. You cannot reserve more than is available, or release or fulfill more than is reserved. A movement must not leave on-hand below reserved (`ApplyMovement` `:116-140`). `Reserve` and `ReleaseReservation` return `void`; `FulfillReservation`, `Receive`, `Adjust`, `TransferIn`, `TransferOut`, and `ReceiveReturn` return a `StockMovement`. |
 | `StockReservation` | `.../Domain/StockReservation.cs` | `Reserved → Released` or `Reserved → Fulfilled` only (`EnsureReserved`). The transition time must not be earlier than `CreatedAt`. |
 | `StockMovement` | `.../Domain/StockMovement.cs` | Signed `QuantityChange` (non-zero). The sign is enforced by type (Receipt, TransferIn, and Return are positive; Dispatch and TransferOut are negative). `ReferenceId` is required. Persisted movements are immutable (`Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:84-88`). |
 | `InventoryQuantity` | `.../Domain/InventoryQuantity.cs` | Exactly representable at scale 3, with \|value\| ≤ 999,999,999,999,999.999, matching `numeric(18,3)` |
@@ -146,7 +146,7 @@ Deep dive: [learning Topic 05](../../learning/05-transactional-outbox.md).
 - `RequireAuthorization()` still requires authentication at the gRPC endpoint. No roles, wildcards, caller bypass flags, technical-internal privileged requests, nested privileged `Send`, or notification bypasses exist.
 - Environment/authority startup policy: Development→Development resolver only; IntegrationTest→test-only Test resolver; Production/Staging→Trusted required. No Trusted resolver exists, so Production and Staging/Other fail startup; Development/Test resolvers in Production fail. Missing/multiple resolvers and invalid options fail startup. Production operation authorization is **not operational**. Production blockers: AD-07, AD-11, AD-14, AD-15. Deferred capabilities: AD-12/AD-13 (resource-level authorization and service-to-tenant registry; workflows requiring ownership/assignment or service-to-tenant mapping cannot safely operate without them) and AD-10 (`TenantSystemExecutionContext`, needed only for tenant-scoped system workflows).
 - Handlers still reject an empty tenant; EF global query filters and `ValidateTrackedChanges` remain tenant defense layers. Denied/unavailable requests do not reach handlers, start transactions, or create stock/movement/outbox side effects.
-- Fake-auth integration tests use `InventoryTestAuthenticationHandler`; `RealJwtInventoryGrpcTests` separately cover real JWT validation/claims. Latest accepted A4 closure evidence after tenant uniqueness hardening (commit `503bd05`): UnitTests 184/184, IntegrationTests 162/162. Historical A4-4B run (commit `aeb0c340`): UnitTests 184/184, IntegrationTests 145/145.
+- Fake-auth integration tests use `InventoryTestAuthenticationHandler`; `RealJwtInventoryGrpcTests` separately cover real JWT validation/claims. Latest accepted A4 closure evidence after tenant uniqueness hardening (commit `503bd05`): UnitTests 184/184, IntegrationTests 162/162. Historical A4-4B run (commit `aeb0c340`): UnitTests 184/184, IntegrationTests 145/145. These are recorded A4 evidence, not rerun by Batch 1.
 
 Deep dive: [learning Topic 09](../../learning/09-multitenancy-and-security.md).
 
@@ -157,7 +157,7 @@ Deep dive: [learning Topic 09](../../learning/09-multitenancy-and-security.md).
 | `ConnectionStrings:inventory-db` | — (required) | `Apis/Inventory/nShop.Inventory.Infrastructure/DependencyInjection.cs:19-23` |
 | `ConnectionStrings:event-bus` | — (required) | `:36-40` |
 | `Inventory:Kafka:Topic` | `inventory.events` | `:42` |
-| `Authentication:Authority` / `Audience` | Required outside Development | `Apis/Inventory/nShop.Inventory.Api/Program.cs:14-33`; the AppHost forwards them if they are set (`nShop.AppHost/AppHost.cs:38-48`) |
+| `Authentication:Authority` / `Audience` | Required outside Development | `Apis/Inventory/nShop.Inventory.Api/Program.cs:15-34`; the AppHost forwards them if they are set (`nShop.AppHost/AppHost.cs:38-48`) |
 
 Migrations live in `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Migrations/`, with design-time factory
 `InventoryDesignTimeDbContextFactory.cs`. **Nothing applies migrations at runtime** (KL-31). Only the integration tests

@@ -3,8 +3,13 @@
 > Topic: Changed path → affected behavior, tests, and KB documents · Last verified: 2026-12-15 (A4-4B security rows) · Status: Verified
 > Related: [known-limitations](./known-limitations.md), [README](./README.md)
 
-Use this guide for impact analysis, code review, and **knowledge-base maintenance**. Learning documents cite source lines too, so check them with `node docs/knowledge-base/tools/validate-kb.js` after any change. When a change touches a path in the
+Use this guide for impact analysis, code review, and **knowledge-base maintenance**. Learning documents cite source lines too, so check them with `node docs/knowledge-base/tools/validate-kb.js` after any documentation/source change (run it separately from test/build approval). When a change touches a path in the
 left column, re-verify the listed documents and update their `Last verified` date.
+
+Maintenance rules:
+- Use the claim/evidence vocabulary in [learning/README.md](../learning/README.md#evidence-labels-authoritative-definition). Keep historical execution records separate from current/latest recorded evidence.
+- Do not treat document `Verified` as learner mastery, production readiness, or approval of A4 decisions. Preserve Pending/Proposed/Deferred/Production-blocker statuses and take decision authority only from the [A4 decision register](../A4-3B-3.3-Decision-Register.md) and [V1 baseline](../A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md).
+- Update the affected learning topic's prerequisite/status metadata when adding/reordering topics; keep [learning/README.md](../learning/README.md) as the current graph/order authority.
 
 | Changed path (glob) | Behavioral impact to check | Tests to run | KB docs to re-verify |
 | --- | --- | --- | --- |

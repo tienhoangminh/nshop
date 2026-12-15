@@ -1,6 +1,6 @@
 # Messaging Map
 
-> Topic: Every message channel, its producers and consumers, and its contract · Last verified: 2026-12-14 · Status: Verified
+> Topic: Every message channel, its producers and consumers, and its contract · Last verified: 2026-12-14 (Batch 1 evidence clarification 2026-12-15) · Status: Verified for source review and recorded 2026-12-14 non-Docker/harness evidence; real brokers/EventStoreDB were not exercised in that session, and Batch 1 did not rerun tests
 > Related: [catalog-relay](./services/catalog-relay.md), [catalog-projection](./services/catalog-projection.md), [inventory](./services/inventory.md#outbox-publishing)
 
 ## Channels
@@ -35,3 +35,8 @@ and in-flight Kafka messages (KL-05). Adding a property is tolerated by the defa
 | EventStoreDB → Kafka (relay) | At-least-once; per-key ordering only while no `Nack(Retry)` happens (KL-17) | `x-event-id` = EventStoreDB UUID is stable across redeliveries |
 | Kafka → SyncService | At-least-once; commit after all handlers succeed or the DLQ write is confirmed | Only root creation is idempotent (KL-13, KL-15) |
 | Inventory DB → outbox → Kafka | At-least-once; `MessageId` = `EventId` is stable | Consumers must deduplicate (none exist) |
+
+**Verification note:** current channel/contract behavior is source-observed; 2026-12-14 Phase 3 recorded non-Docker
+and in-process harness evidence, not real Kafka/EventStoreDB/MongoDB/Elasticsearch/Redis execution. Latest accepted A4
+closure evidence (2026-12-15, commit `503bd05`: Inventory UnitTests 184/184, IntegrationTests 162/162 including
+Docker/Testcontainers) is recorded separately and was not rerun by Batch 1.

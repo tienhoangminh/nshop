@@ -1,6 +1,6 @@
 # AI Knowledge Base: Index
 
-> Topic: Entry point for AI assistants · Last verified: 2026-12-14 · Status: Verified
+> Topic: Entry point for AI assistants · Last verified: 2026-12-15 (Batch 1 evidence/authority clarification) · Status: Verified navigation/ground rules; evidence is scoped per document
 > Read this page first, then open **only** the documents you need for your task.
 
 ## How to use this knowledge base
@@ -37,7 +37,7 @@
 | **Code review** | [change-impact-guide](./change-impact-guide.md#cross-cutting-review-checklist) | [cross-cutting](./cross-cutting.md) conventions |
 | **Technical debt assessment** | [known-limitations](./known-limitations.md) (severity-ranked) | [Learning KB](../learning/README.md) for trade-offs and alternatives |
 | **Architecture understanding** | [architecture](./architecture.md) | [repository-map](./repository-map.md), then the subsystem docs |
-| **Learning / design rationale** | [Learning index](../learning/README.md) (concept → repository maps) | e.g. [Topic 01: projection idempotency and ordering](../learning/01-projection-idempotency-ordering-consistency.md) |
+| **Learning / design rationale** | [Learning index](../learning/README.md) (current prerequisite graph/order and concept → repository maps) | Follow the index's reading order, starting with [Topic 04: event sourcing and CQRS](../learning/04-event-sourcing-and-cqrs.md) |
 
 ## Keyword index
 
@@ -53,8 +53,10 @@
 
 ## Ground rules (repeated from [../README.md](../README.md))
 
-- **Observed** means verified in source. **Inference** means reasoned from source. **Unverified** relies on external or runtime behavior.
+- Use the full evidence vocabulary in [learning/README.md](../learning/README.md#evidence-labels-authoritative-definition): **Observed** (source), **Inference**, **External** (vendor/library docs), **Test-asserted** (a test asserts it; not necessarily executed), **Test-confirmed** (executed test), **Runtime-confirmed** (executed harness/run), **Assessment**, **Recommendation**, **Unverified**. Keep historical and latest recorded execution evidence separate; document `Verified` is not learner mastery or production readiness.
+- Primary Vietnamese learning entry: [vi/README.md](../vi/README.md); architecture map: [vi/architecture-learning-map.md](../vi/architecture-learning-map.md); roadmap: [vi/learning-roadmap.md](../vi/learning-roadmap.md). These English AI docs remain operational reference; Mermaid changes must follow [vi/maintenance-and-validation.md](../vi/maintenance-and-validation.md).
 - Do not repeat content between documents; link to it instead. The single sources are: limitations → `known-limitations.md`;
   relay operations → `Apis/Catalog/CATALOG-RELAY-OPERATIONS.md`; Inventory concurrency rationale →
-  `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md`.
+  `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md`; A4 decisions/status →
+  [canonical decision register](../A4-3B-3.3-Decision-Register.md) and [V1 baseline](../A4-3B-3.2-V1-Baseline-and-Authorization-Principle-Contract.md). Never promote Pending/Proposed/Deferred/Production-blocker statuses.
 - Open questions are tracked in [../PROGRESS.md](../PROGRESS.md#open-questions). Do not assume answers to them.

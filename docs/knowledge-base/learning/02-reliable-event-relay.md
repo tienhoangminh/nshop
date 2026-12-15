@@ -2,7 +2,7 @@
 
 > **Topic:** Transaction-log tailing from an event store to a message broker · **Difficulty:** Advanced · **Estimated study time:** 4–5 hours
 > **Components:** `Apis/Catalog/nShop.Catalog.Api/Publishing/*`, `Bootstrapping/RegisterServicesExtensions.cs`, `AutoMapperProfiles/Aggregate2IntegrationEventProfile.cs`
-> **Last verified:** 2026-12-14 · **Status:** Verified (static trace; 42/42 non-Docker Catalog tests run, including all 14 relay handler tests and 5 options tests; vendor documentation consulted). The real-server test `PersistentSubscriptionRelayIntegrationTests` was not run (no Docker).
+> **Last verified:** 2026-12-14 (Batch 1 prerequisite/status clarification 2026-12-15) · **Status:** Verified for source review and recorded non-Docker Catalog tests in the 2026-12-14 Phase 3 session (42/42 cases, including 14 relay-handler tests and 5 options-test methods); vendor documentation consulted. The real-server `PersistentSubscriptionRelayIntegrationTests` was not run in that session (no Docker). This is not learner mastery or production readiness.
 > **Related:** [AI: catalog-relay](../ai/services/catalog-relay.md) · [CATALOG-RELAY-OPERATIONS.md](../../../Apis/Catalog/CATALOG-RELAY-OPERATIONS.md) (the authors' runbook) · [Topic 01](./01-projection-idempotency-ordering-consistency.md) (consumer side) · [Topic 05](./05-transactional-outbox.md) (a table-outbox counterpart) · [Learning index](./README.md)
 
 **Evidence labels.** The labels are the same as in Topics 01 and 05:
@@ -36,11 +36,14 @@
    explain its consequences: KL-17 reordering, and the new **KL-39**, valid events parked during a broker outage.
 6. Evaluate filtered subscriptions, catch-up subscriptions, connectors, and an outbox table as alternatives.
 
-**Prerequisites:**
+**Mandatory prerequisites:**
 
-- Topic 01 §2.2 and §2.4 (delivery semantics and ordering).
-- Topic 05 §2.1 and §2.7 (the dual-write problem and duplicate windows).
-- Basic event sourcing (planned Topic 04, or [AI: catalog-write](../ai/services/catalog-write.md)).
+- [Topic 01 §2.2 and §2.4](./01-projection-idempotency-ordering-consistency.md#22-delivery-semantics) (delivery semantics and ordering).
+- [Topic 05 §2.1 and §2.7](./05-transactional-outbox.md#21-the-dual-write-problem) (the dual-write problem and duplicate windows).
+- Basic event sourcing ([Topic 04](./04-event-sourcing-and-cqrs.md), or [AI: catalog-write](../ai/services/catalog-write.md)).
+
+**Recommended background:** EventStoreDB persistent-subscription basics and Kafka producer/partition basics (this topic
+teaches the repository-specific relay behavior and why it is not end-to-end ordering).
 
 ---
 
@@ -357,7 +360,7 @@ sequenceDiagram
   dependency.
 
 ### 10.6 Observability gaps
-- There are no metrics for relay lag, parked count, or produce latency. Only logs exist (see planned Topic 10).
+- There are no metrics for relay lag, parked count, or produce latency. Only logs exist (see [Topic 10](./10-observability-and-operations.md)).
 
 ### 10.7 Test environment mismatch
 - The real-server test uses `kurrentplatform/kurrentdb:25.1`
@@ -456,7 +459,7 @@ sequenceDiagram
 
 ## 17. Related topics and further reading
 
-- [Topic 01](./01-projection-idempotency-ordering-consistency.md) · [Topic 05](./05-transactional-outbox.md) · planned Topics 03 and 04 · [AI: catalog-relay](../ai/services/catalog-relay.md) · KL-05, KL-09, KL-17, KL-39
+- [Topic 01](./01-projection-idempotency-ordering-consistency.md) · [Topic 05](./05-transactional-outbox.md) · [Topic 03](./03-kafka-consumers-retry-dlq.md) · [Topic 04](./04-event-sourcing-and-cqrs.md) · [AI: catalog-relay](../ai/services/catalog-relay.md) · KL-05, KL-09, KL-17, KL-39
 - EventStoreDB 23.10, *Persistent subscriptions*: <https://docs.kurrent.io/server/v23.10/features/persistent-subscriptions.html>
 - EventStoreDB .NET client v23.3, *Persistent subscriptions* (settings table, Nack actions, `bufferSize`): <https://docs.kurrent.io/clients/dotnet/legacy/v23.3/persistent-subscriptions.html>
 - librdkafka v2.15.0 `CONFIGURATION.md` (`enable.idempotence`, `message.timeout.ms`)

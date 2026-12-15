@@ -2,7 +2,7 @@
 
 > **Topic:** Building a reliable Kafka consumer by hand · **Difficulty:** Advanced · **Estimated study time:** 3–4 hours
 > **Components:** `Infrastructure/nShop.Infrastructure.KafkaPullService/*`, `Apis/Catalog/nShop.Catalog.SyncService/Program.cs`, `CatalogProjectionFailureClassifier.cs`
-> **Last verified:** 2026-12-14 · **Status:** Verified (static; 22 worker tests run as part of 56/56; harness [`tools/verification/topic-03-consumer`](../tools/verification/topic-03-consumer/Program.cs) 4/4; librdkafka 2.15.0 consumer defaults consulted). No real broker was used.
+> **Last verified:** 2026-12-14 (Batch 1 prerequisite/status clarification 2026-12-15) · **Status:** Verified for source review and recorded test/harness evidence in the 2026-12-14 Phase 3 session (22 worker tests in 56/56 SyncService tests; harness `topic-03-consumer` 4/4; librdkafka 2.15.0 consumer defaults consulted). No real broker was used in that session. This is not learner mastery or production readiness.
 > **Related:** [Topic 01](./01-projection-idempotency-ordering-consistency.md) (what the handlers do with the messages; read §2.7 first) · [Topic 02](./02-reliable-event-relay.md) (the producer side) · [AI: catalog-projection](../ai/services/catalog-projection.md) · [Learning index](./README.md)
 
 This topic is about the **consumer mechanics**: the poll loop, offsets, rebalancing, retry, DLQ, and hosting. What the
@@ -22,7 +22,10 @@ here.
 6. Design a DLQ that preserves enough context to replay safely.
 7. Recognize hosting pitfalls of blocking APIs inside `BackgroundService` (new **KL-40**, runtime-confirmed).
 
-**Prerequisites:** Topic 01 §2.2, §2.4, and §2.7; .NET `BackgroundService`.
+**Mandatory prerequisites:** [Topic 01 §2.2, §2.4, and §2.7](./01-projection-idempotency-ordering-consistency.md); Kafka basics (topics, partitions, consumer groups, offsets); .NET `BackgroundService`.
+
+**Recommended background:** event-relay producer behavior (`Topic 02`) and basic librdkafka configuration knowledge. The
+Kafka fundamentals are external background, not taught in full by this repository-specific topic.
 
 ---
 
