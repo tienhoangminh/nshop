@@ -1,9 +1,15 @@
 # Knowledge Base Progress
 
-> Topic: Progress tracker · Last updated: 2026-12-14 · Current phase: **Phase 3 complete (all 12 learning topics Verified)**
+> Topic: Progress tracker · Last updated: 2026-12-15 (A4-4B documentation update) · Current phase: **Phase 3 complete (all 12 learning topics Verified)**
 > Related: [README.md](./README.md), [ai/README.md](./ai/README.md), [learning/README.md](./learning/README.md), [RECONNAISSANCE.md](./RECONNAISSANCE.md)
 
 Statuses: Not Started · Investigating · Drafted · Verified · Needs Update
+
+**A4-4B maintenance update (2026-12-15):** Security docs reconciled with Inventory operation-level authorization
+(commit `aeb0c340`). Inventory UnitTests 184/184 and IntegrationTests 145/145 passed. KL-45 is resolved for
+Development/IntegrationTest scope; `nShop.Security.Abstractions` is wired into Inventory authorization; the client is
+credential-neutral. Production authorization remains blocked by AD-07/AD-11/AD-14/AD-15; AD-10/AD-12/AD-13 are
+deferred capabilities/workflow limitations. Historical Phase 3 findings below are retained as history.
 
 ## Phase status
 
@@ -45,7 +51,7 @@ work is in the [prioritized backlog](#prioritized-backlog).
 | 04 | KL-41 (new): unknown event types are skipped on load while `Version` advances. KL-42 (new): `FindAsync` `version` = start position. | Observed; `CategoryDataIntegrityTests` 4/4 |
 | 06 | No lock or statement timeouts, deadlines, or concurrency tokens exist anywhere | Observed (grep) |
 | 07 | KL-43 (new): Catalog creates, variant adds, and dimension adds are not retry-safe | Observed |
-| 09 | KL-44 (new): Catalog references are unvalidated. KL-45 (new): Inventory authorization is authentication-only. The gRPC tests replace JWT validation with a header scheme. Search ignores tenant and published status. | Observed; Security.Abstractions 28/28 |
+| 09 | KL-44 (new): Catalog references are unvalidated. KL-45 (new): Inventory authorization is authentication-only *(historical; resolved for A4-4B Development/IntegrationTest scope — see update above)*. The gRPC tests replace JWT validation with a header scheme *(historical; RealJwtInventoryGrpcTests added by A4-4B)*. Search ignores tenant and published status. | Observed; Security.Abstractions 28/28 |
 | 10 | KL-46 (no async tracing or pipeline metrics), KL-47 (outbox gauges freeze on batch failure), KL-48 (health checks ignore dependencies) | KL-46 B2 and KL-47 B1 runtime-confirmed; KL-48 Observed |
 | 11 | No test uses a real Kafka broker (`Testcontainers.Kafka` unused); no test sends `ProductUpdatedEvent` through a handler; 188 non-Docker test executions pass | Observed + run |
 | 08 | `Inventory.Domain` has zero dependencies; the Catalog domain depends on MediatR/AutoMapper/FluentValidation and mixes contracts; every high-severity KL is in the Catalog projection path | Observed (`*.csproj`) |
@@ -55,7 +61,7 @@ work is in the [prioritized backlog](#prioritized-backlog).
 
 | ID | Finding | Verification |
 | --- | --- | --- |
-| KL-11 | `ProductUpdatedEvent` is routed into MongoDB root creation → `InvalidDataException` → Permanent → DLQ on attempt 1. MongoDB product fields never update; Redis and Elasticsearch do. | **Runtime-confirmed** in-process (S1, S2a, S7, S8); the full path is traced in [Topic 01 §6.2](./learning/01-projection-idempotency-ordering-consistency.md#62-defect-trace-productupdatedevent-kl-11-fully-verified) |
+| KL-11 | `ProductUpdatedEvent` is routed into MongoDB root creation → `InvalidDataException` → Permanent → DLQ on attempt 1. MongoDB product fields never update; Redis and Elasticsearch do. | **Runtime-confirmed** in-process (S1, S2a, S7, S8); the full path is traced in [Topic 01 §6.2](./learning/01-projection-idempotency-ordering-consistency.md#62-defect-trace-productupdatedevent-kl-11-runtime-confirmed-in-process) |
 | KL-12 | The Elasticsearch handler uses the index API (`PUT _doc`) for updates; the `_update` branch is unreachable | Runtime-confirmed (S2b) |
 | KL-14 | Redis applied the update while MongoDB failed (divergence across stores) | Runtime-confirmed (S2a) |
 | KL-15 | `ModifiedCount == 0` → `SyncHandlerException` → Unclassified → 3 attempts → DLQ | Runtime-confirmed code path (S3, S6); the MongoDB no-op semantics are External |
@@ -107,7 +113,7 @@ These are unresolved. Do not assume answers.
 1. Is SyncService meant to run outside Aspire? Where do its MongoDB, Elasticsearch, and Redis connection strings come from? (KL-18)
 2. Who consumes the `catalog` and `inventory.events` topics? (KL-27)
 3. Is Catalog intended to be internal-only, and is it meant to be multi-tenant? (KL-03)
-4. Are `nShop.Core.Constants`, `nShop.Core.Api.Abstractions`, `nShop.Tenancy.Abstractions`, and `nShop.Security.Abstractions` planned or abandoned? (KL-29)
+4. Are `nShop.Core.Constants`, `nShop.Core.Api.Abstractions`, and `nShop.Tenancy.Abstractions` planned or abandoned? `nShop.Security.Abstractions` is now wired into Inventory operation authorization (KL-29 partially resolved).
 5. Does the EventStoreDB .NET client invoke the persistent-subscription handler sequentially? How soon is a `Nack(Retry)` event redelivered relative to later events? Answering this needs a real EventStoreDB. (KL-17)
 6. **Partly answered:** the build works with an isolated nuget.org config, and every non-Docker suite passes (188 executions). Not yet run: the full solution build and every Testcontainers project (Docker unavailable).
 7. Is the lack of runtime migrations intended? (KL-31)
@@ -115,7 +121,7 @@ These are unresolved. Do not assume answers.
 9. Partition counts and retention for `catalog-projection` and `catalog-projection-dlq` are not defined in the repo. They bound both replay windows and per-aggregate ordering capacity.
 10. What are Inventory events for: notifications (re-read state) or state replication? The ordering requirements, and whether KL-21 and KL-23 matter, depend on this. (Topic 05 §8)
 11. Is the API expected to run with ≥ 2 replicas? That determines whether KL-24 duplicates occur at all.
-12. Who calls Inventory: trusted services only, or end users through token forwarding? This decides whether KL-45 matters. (Topic 09)
+12. **A4-4B update:** Inventory enforces operation permissions for the nine gRPC operations in Development/IntegrationTest and the client no longer forwards ambient tokens. Who calls Inventory remains relevant to Production grant assignment (AD-11) and the still-open Production authority/revocation/audit decisions (AD-07/AD-14/AD-15).
 13. Is product change history or audit a requirement? It is the main justification for event-sourcing Catalog. (Topic 08)
 14. How is Inventory meant to be used locally? With no `Authority` in Development, real tokens probably cannot validate (Inference, Topic 09 §2.3).
 
@@ -150,13 +156,14 @@ These are unresolved. Do not assume answers.
 | 2026-12-14 | Topic 10 harness (`tools/verification/topic-10-observability`) | 2/2 CONFIRMED (B1 with a real `NpgsqlException` against a closed port) |
 | 2026-12-14 | Vendor docs: EventStoreDB 23.10 server, .NET client v23.3, librdkafka 2.15.0 consumer configuration, Aspire.Confluent.Kafka 8.2.2 README | Used as External evidence (Topics 02, 03, 10) |
 | 2026-12-14 | `validate-kb.js` after Topic 12 | 0 errors, 590 citations; the first cited line of each new range was spot-checked, and ranges starting on blank lines were corrected |
+| 2026-12-15 | A4-4B documentation reconciliation; Inventory verification (`dotnet test` UnitTests and IntegrationTests, API/Integration builds) | UnitTests 184/184, IntegrationTests 145/145, builds 0 warnings/0 errors; Production remains blocked |
 
 ## Prioritized backlog
 
 | Priority | Item | Phase |
 | --- | --- | --- |
 | **P1 (recommended next)** | Enable Docker and run the Inventory, Catalog, and MongoDB integration suites. This upgrades the Test-asserted claims in Topics 05, 06, 07, 09, and 11, and allows the KL-17/KL-39 experiments (real KurrentDB + Kafka). | 5 (verification) |
-| P1 | Answer open questions 1, 3, 10, 12, and 13 with the repository owner. They change the severity of KL-18, KL-03, KL-21, KL-45, and the Topic 08 verdict. | 3 (closure) |
+| P1 | Answer open questions 1, 3, 10, 12, and 13 with the repository owner. They change the severity of KL-18, KL-03, KL-21, and the Topic 08 verdict; question 12 also informs Production grant assignment (AD-11). | 3 (closure) |
 | P2 | Phase 4 cross-cutting analysis, using Topic 12 as its starting point | 4 |
 | P2 | `MAINTENANCE.md`: when to re-run each harness and the validator (see `ai/change-impact-guide.md`) | 6 |
 | P3 | Real-broker experiments: Kafka ordering under producer retries; rebalance during slow processing (KL-19) | 5 |

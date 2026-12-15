@@ -72,7 +72,7 @@ These resources come from `nShop.AppHost/AppHost.cs`:
 | Event publication | Relay from the event store (no dual write) | Transactional outbox |
 | Read path | Separate eventually-consistent read models | The same tables, read under tenant filters |
 | Idempotency | Projection root creation only | Request ID / idempotency key + fingerprint |
-| Auth / tenancy | None (KL-03) | JWT + `tenant_id` claim |
+| Auth / tenancy | None (KL-03) | JWT + `tenant_id` claim + A4-4B operation permissions (Development/IntegrationTest; Production blocked) |
 
 ## Critical workflows index
 

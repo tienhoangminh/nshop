@@ -32,9 +32,13 @@
 | `nShop.Catalog.SyncService.Tests` | 47 | None (`DispatchProxy` fakes for `IConsumer`, `IProducer`, `IMediator`, `IMongoClient`, `IDistributedCache`) | **56/56** | Consumer retry/DLQ/commit logic, classifiers |
 | `nShop.Catalog.IntegrationTests` | 40 | 7 tests need KurrentDB `kurrentplatform/kurrentdb:25.1`; the rest use fakes | **42/42** non-Docker + `CategoryDataIntegrityTests` **4/4** | Relay decisions, gRPC mapping, DI registration, ES repository behavior (Docker) |
 | `nShop.Catalog.MongoDb.IntegrationTests` | 11 | MongoDB `mongo:7.0` | Not run (Docker) | Root-creation idempotency and revision classification |
-| `nShop.Security.Abstractions.Tests` | 24 | None | **28/28** | Value-object invariants of an unused library (KL-29) |
+| `nShop.Security.Abstractions.Tests` | 24 | None | **28/28** | Value-object invariants; execution contexts now used by Inventory authorization |
 
 Execution counts exceed attribute counts because `[Theory]` cases expand. Total executed: 58 + 56 + 42 + 4 + 28 = **188**.
+
+**A4-4B update (2026-12-15):** `nShop.Inventory.UnitTests` 184/184 and `nShop.Inventory.IntegrationTests` 145/145
+passed with Docker available. The integration suite now includes real signed-JWT tests (`RealJwtInventoryGrpcTests`)
+and startup fail-closed/authorization probes; see [Topic 09](./09-multitenancy-and-security.md).
 
 **Correction to the AI KB (Observed):** `Testcontainers.Kafka` and `Testcontainers.MongoDb` are referenced by
 `Tests/nShop.Catalog.IntegrationTests/nShop.Catalog.IntegrationTests.csproj`, but no test builds those containers.
@@ -86,10 +90,12 @@ standard. Deterministic alternatives are holding a lock in a separate connection
 
 ### 2.5 Technique: in-process hosts with substituted edges
 
-- **Inventory gRPC:** `WebApplicationFactory<Program>` with the real pipeline and real PostgreSQL. The outbox
-  background service is removed, and authentication is replaced by a header-driven scheme
-  (`Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs:448-489`). This proves the authorization and tenancy
-  wiring, but **not JWT validation** (Topic 09 §2.2).
+- **Inventory gRPC:** `WebApplicationFactory<Program>` with the real pipeline and real PostgreSQL. The fake-auth
+  suite removes the outbox background service and replaces authentication with a header-driven scheme
+  (`Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs`); this does not prove JWT validation. The separate
+  `RealJwtInventoryGrpcTests` keep the real JwtBearer default scheme and a local HTTPS OIDC issuer, covering signed
+  token validation, actor/tenant claim parsing, operation permissions, startup policy, and side-effect prevention
+  (Topic 09 §2.2).
 - **SyncService worker:** the real `KafkaPullServiceWorker` with `DispatchProxy` fakes and `TaskCompletionSource`
   gates to observe commit-after-dispatch ordering
   (`Tests/nShop.Catalog.SyncService.Tests/KafkaPullService/KafkaPullServiceWorkerTests.cs:75-76`, `:764-830`).
@@ -106,7 +112,7 @@ the knowledge-base harnesses reuse the pattern.
 | --- | --- | --- |
 | `Mongo_failure_propagates_from_the_read_model_handler` | Fails metadata validation before reaching the failing Mongo proxy | KL-35 (runtime-confirmed in Topic 01) |
 | `Unsupported_rpcs_remain_unimplemented` | Asserts `Unimplemented`; pins KL-01 as expected behavior | KL-01 |
-| Inventory gRPC auth tests | Pass with a test scheme; real JWT is untested | Topic 09 |
+| Inventory fake-auth gRPC tests | Pass with a header test scheme; they do not prove JWT validation. `RealJwtInventoryGrpcTests` separately cover the real JwtBearer pipeline | Topic 09 |
 
 **Lesson:** a test that asserts an error is not evidence that the *intended* error path ran. Assert on the specific
 exception, error code, or side effect.

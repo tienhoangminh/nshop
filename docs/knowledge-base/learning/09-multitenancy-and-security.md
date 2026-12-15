@@ -1,8 +1,8 @@
 # Topic 09: Multitenancy and Security
 
 > **Topic:** How tenant identity is established, propagated, and enforced, and where it is not · **Difficulty:** Intermediate · **Estimated study time:** 2–3 hours
-> **Components:** Inventory API (JWT, tenant context, `InventoryDbContext`), Inventory client interceptor, Catalog API and read paths, AppHost and Aspire resources, `nShop.Security.Abstractions`, `nShop.Tenancy.Abstractions`
-> **Last verified:** 2026-12-14 · **Status:** Verified (static). `nShop.Security.Abstractions.Tests` 28/28 run. Inventory tenant-isolation tests are Test-asserted (Docker, not run). Phase 4 reviewed (JWT checks re-verified against commit `2895c9f`).
+> **Components:** Inventory API (JWT, actor/tenant context, MediatR authorization behavior, `InventoryDbContext`), credential-neutral Inventory client, Catalog API and read paths, AppHost and Aspire resources, `nShop.Security.Abstractions`, `nShop.Tenancy.Abstractions`
+> **Last verified:** 2026-12-15 · **Status:** Verified for A4-4B implementation (commit `aeb0c340`). Inventory UnitTests 184/184 and IntegrationTests 145/145 passed on 2026-12-15. Production operation authorization remains blocked.
 > **Related:** [AI cross-cutting](../ai/cross-cutting.md#security-and-tenancy) (summary table) · [AI inventory](../ai/services/inventory.md#security-and-tenancy) · [Topic 06](./06-concurrency-control.md) (tenant-scoped locks) · [Topic 07](./07-idempotent-apis.md) (tenant-scoped idempotency keys) · [Learning index](./README.md)
 
 ---
@@ -16,7 +16,7 @@
 3. Explain why Catalog, as written, cannot be multitenant-safe, and which design changes it would need.
 4. Distinguish "secure by configuration" (fail-fast startup checks) from "secure by default", and find where the
    development configuration deliberately weakens security.
-5. Evaluate unused security abstractions as design intent versus shipped behavior.
+5. Separate implemented A4-4B operation authorization from unresolved Production authority/grant decisions and deferred resource-level/system decisions.
 
 **Prerequisites:** basic OAuth2/JWT knowledge and EF Core query filters.
 
@@ -31,21 +31,24 @@ The two bounded contexts take opposite positions:
 
 | Concern | Inventory | Catalog |
 | --- | --- | --- |
-| Authentication | JWT bearer: issuer, audience, signing key, lifetime, signed tokens, and expiry required (`Apis/Inventory/nShop.Inventory.Api/Program.cs:37-53`) | **None.** No authentication middleware and no `RequireAuthorization` (`Apis/Catalog/nShop.Catalog.Api/Program.cs:1-27`) |
-| Authorization | `RequireAuthorization()` with the default policy, i.e. "authenticated" (`Apis/Inventory/nShop.Inventory.Api/Program.cs:67`) | None |
-| Tenant source | `tenant_id` claim only (`Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs:9-23`) | Request body, on create only (`Apis/Catalog/nShop.Catalog.Api/CatalogApi.Product.cs:18`, `Apis/Catalog/nShop.Catalog.Api/CatalogApi.Category.cs:10`) |
-| Enforcement | Four layers (§2.2) | None on any read, update, publish, or search path (§2.4) |
+| Authentication | JWT bearer: issuer, audience, signing key, lifetime, signed tokens, and expiry required (`Apis/Inventory/nShop.Inventory.Api/Program.cs`) | **None.** No authentication middleware and no `RequireAuthorization` (`Apis/Catalog/nShop.Catalog.Api/Program.cs`) |
+| Authorization | Authentication plus A4-4B operation permissions: nine exact request→permission mappings enforced by outermost MediatR `AuthorizationBehavior` (`Apis/Inventory/nShop.Inventory.Application/Authorization/AuthorizationBehavior.cs`, `InventoryRequestAuthorizationMap.cs`) | None |
+| Tenant source | `tenant_id` claim only (`Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs`); actor requires one canonical `actor_kind` and one mapped subject (`HttpInventoryActorContext.cs`) | Request body, on create only (`Apis/Catalog/nShop.Catalog.Api/CatalogApi.Product.cs`, `CatalogApi.Category.cs`) |
+| Enforcement | Operation permission plus tenant defense layers (§2.2) | None on any read, update, publish, or search path (§2.4) |
 
-**Observed.** The Inventory README states the contract explicitly: the tenant "is never accepted in a request"
-(`Apis/Inventory/nShop.Inventory.Api/README.md:8-9`).
+**Observed.** The Inventory README states the contract explicitly: tenant identity is never accepted in a request
+and the actor requires explicit canonical claims (`Apis/Inventory/nShop.Inventory.Api/README.md`).
 
 ### 2.2 Inventory: defense in depth
 
 ```mermaid
 flowchart LR
   T[JWT] -->|JwtBearer validates signature, iss, aud, exp| P[ClaimsPrincipal]
+  P -->|HttpInventoryActorContext: one actor_kind + one subject| A[ActorIdentity]
   P -->|HttpInventoryTenantContext: tenant_id claim or Guid.Empty| C[IInventoryTenantContext]
-  C --> H[Layer 1: handler guard HasValidTenant → PermissionDenied]
+  A --> Z[Operation permission: MediatR AuthorizationBehavior + exact Actor+Tenant+Permission grant]
+  C --> Z
+  Z --> H[Layer 1: handler guard HasValidTenant → PermissionDenied]
   C --> R[Layer 2: explicit tenant predicates in every repository query, raw SQL included]
   C --> F[Layer 3: EF global query filters on 4 entities]
   C --> W[Layer 4: SaveChanges rejects writes whose TenantId differs from the context]
@@ -54,7 +57,8 @@ flowchart LR
 
 | Layer | Mechanism | Stops | Evidence |
 | --- | --- | --- | --- |
-| 0 | Missing or malformed claim → `Guid.Empty`; never throws | Ambiguity: "no tenant" has exactly one representation | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs:13-21` |
+| Operation | Outermost `AuthorizationBehavior` maps the exact CLR request type to one of nine permissions; requires a valid actor and tenant; rejects System; exact Actor + Tenant + Permission grant; deny/unavailable fail closed | Missing operation permission, unmapped requests, wrong actor/tenant grants, System actors, unavailable authority | `Apis/Inventory/nShop.Inventory.Application/Authorization/AuthorizationBehavior.cs`; `InventoryAuthorizer.cs`; `InventoryRequestAuthorizationMap.cs` |
+| 0 | Missing or malformed claim → `Guid.Empty`; never throws | Ambiguity: "no tenant" has exactly one representation | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs` |
 | 1 | Every handler checks `HasValidTenant` first; failure maps to gRPC `PermissionDenied` | Authenticated principals without a tenant | `Apis/Inventory/nShop.Inventory.Application/Handlers/InventoryHandler.cs:9-11`; `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:183-187` |
 | 2 | Repositories pass `TenantId` explicitly, including in `FOR UPDATE` raw SQL and advisory-lock keys | Logic that forgets the filter; raw SQL | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/StockBalanceRepository.cs:32-45`; `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/StockReservationRepository.cs:17-27` |
 | 3 | `HasQueryFilter(e => e.TenantId == _tenantContext.TenantId)` on balances, reservations, movements, and idempotency records | A future query that omits the predicate | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:29-36` |
@@ -101,18 +105,15 @@ flowchart LR
 - **Error mapping hides internals.** Unknown exceptions become `Internal` with a generic message, and validation errors
   return only enum names (`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:166-171`).
 
-**Tests:** `TenantIsolationAndAuthenticationAreEnforcedByGrpc` asserts `Unauthenticated` with no credentials,
-`NotFound` for another tenant's data, and `PermissionDenied` for an empty tenant
-(`Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs:236`). Eight `InventoryPersistenceTests` cover
-filtered reads and rejected cross-tenant writes (`:172`, `:339`, `:377`, `:421`, `:454`, …). All need Docker and were
-not run. **Important caveat:** the gRPC tests replace JWT with a header-driven `InventoryTestAuthenticationHandler`
-registered as the default scheme (`Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs:485-489`). Real
-token validation is never exercised. Only the *configured options* are asserted (`:384`). What the tests do still
-prove (when run): `RequireAuthorization` rejects a request with no principal (`Unauthenticated`), and everything
-**after** authentication — `HttpInventoryTenantContext` reading a `tenant_id` claim, the handler guard, the filters, and
-the `NotFound` mapping — behaves as described. What they cannot prove: signature, issuer, audience, and lifetime
-checks, or that a real identity provider's token carries `tenant_id` under exactly that claim name (JwtBearer's
-inbound claim mapping leaves unknown claim types such as `tenant_id` unchanged; Inference).
+**Tests (2026-12-15, A4-4B):** `nShop.Inventory.UnitTests` 184/184 and `nShop.Inventory.IntegrationTests` 145/145
+passed (including the Docker/Testcontainers suite). The fake-auth `InventoryGrpcTests` use the header-driven
+`InventoryTestAuthenticationHandler`; the separate `RealJwtInventoryGrpcTests` exercise the real JwtBearer pipeline
+against a local HTTPS OIDC issuer and cover signature/issuer/audience/lifetime failures, deterministic `sub` mapping,
+missing/unknown actor claims, missing/invalid tenant, permission denial, unavailable resolver, System denial, and
+cross-tenant `NotFound`. Handler/transaction probes verify denied or unavailable requests do not reach handlers,
+start transactions, or create stock/movement/outbox side effects. Authorization unit tests cover exact mappings,
+grant matching, fail-closed decisions, retries/timeouts, and context validation. Production activation remains
+blocked by the authority/grant governance decisions listed in §2.5.
 
 ### 2.3 Fail-fast configuration vs development defaults
 
@@ -121,19 +122,30 @@ inbound claim mapping leaves unknown claim types such as `tenant_id` unchanged; 
 an absolute HTTPS URL also throws (`Apis/Inventory/nShop.Inventory.Api/Program.cs:28-33`; this check is not gated on
 the environment). `RequireHttpsMetadata` is not set, so JwtBearer keeps its default (`true`) and refuses to fetch
 discovery metadata over HTTP. `ValidIssuer` is not set either: with an `Authority`, the issuer and signing keys come
-from the authority's discovery document (Vendor Documented, ASP.NET Core JwtBearer). Four tests assert the startup
-checks (Docker, not run): `InventoryGrpcTests.cs:310`, `:325`, `:340`, `:356`. This is **secure-by-configuration**:
+from the authority's discovery document (Vendor Documented, ASP.NET Core JwtBearer). Startup checks are covered by
+the named host tests in `InventoryGrpcTests` (run 2026-12-15; see header). This is **secure-by-configuration**:
 a misdeployment cannot silently run without an issuer.
 
-**In Development the presence checks are skipped** (`DevelopmentStartupAllowsMissingJwtConfiguration`, `:372`). That
-test proves only that the host starts; it says nothing about whether requests can authenticate.
+**In Development the presence checks are skipped** (`DevelopmentStartupAllowsMissingJwtConfiguration`). That test
+proves only that the host starts; it says nothing about whether real requests can authenticate. Separately, the A4-4B
+startup tests prove Development starts only with a Development resolver and that Production/Staging fail closed.
 
 **Inference** (from Microsoft.IdentityModel behavior; not runtime-confirmed): with no `Authority` there is no
 metadata endpoint and no signing key, so every real token fails signature validation; with no `Audience`,
 `ValidateAudience = true` has nothing to match either. Under the AppHost without
 `Authentication:*` set (`nShop.AppHost/AppHost.cs:38-48` forwards them only when present), Inventory is reachable
 only with `Unauthenticated` results. Local development therefore needs an external identity provider, and the
-repository provides none (`Apis/Inventory/nShop.Inventory.Api/README.md:26-28`).
+repository provides none (`Apis/Inventory/nShop.Inventory.Api/README.md`).
+
+**A4-4B authorization-authority startup gate (Observed + test-confirmed):** the API maps the actual host environment
+through `AuthorizationEnvironmentMapper` (`Development→Development`, `IntegrationTest→IntegrationTest`,
+`Production→Production`, `Staging→Other`; unknown/empty fails closed). `InventoryAuthorizationStartupValidator`
+requires exactly one `IPermissionResolver`, a matching `AuthorizationAuthorityKind` per
+`AuthorizationAuthorityPolicy`, and valid timeout/max-attempt options. `DevelopmentPermissionResolver` is registered
+only in Development; `TestPermissionResolver` exists only in test infrastructure; no Trusted resolver is implemented.
+Production and Staging/Other fail startup with no resolver, a Development resolver, or a Test resolver. Missing,
+multiple, and invalid-option configurations also fail. Startup validation tests and the full suite passed on
+2026-12-15; Production authorization is intentionally not operational.
 
 **Other development-only weakenings (Observed):**
 
@@ -171,40 +183,60 @@ and reference validation. **Unverified:** whether Catalog is intended to sit beh
 
 ### 2.5 Authorization granularity
 
-**Observed:** Inventory's only policy is "authenticated". Any principal with a valid `tenant_id` may call every RPC,
-including `AdjustStock` (arbitrary signed deltas) and `TransferStock`. There are no scopes, roles, or per-operation
-policies (new **KL-45**). This may be acceptable when only trusted backend services hold tokens. It is risky when
-end-user tokens reach the API, which the bearer-forwarding client (§2.6) makes plausible.
+**Implemented in A4-4B (commit `aeb0c340`, Observed + Test-confirmed):** Inventory enforces operation-level
+authorization for its nine gRPC operations. `AuthorizationBehavior` is the outermost MediatR behavior; it maps the
+exact CLR `IRequest` type through `InventoryRequestAuthorizationMap` to one of nine permissions
+(`inventory.balance.read`, `inventory.reservation.read`, `inventory.reservation.reserve`,
+`inventory.reservation.release`, `inventory.reservation.fulfill`, `inventory.stock.receive`,
+`inventory.stock.adjust`, `inventory.stock.return`, `inventory.stock.transfer`). Unmapped requests fail closed.
 
-**No audit trail of the actor (Observed).** `StockMovement` records tenant, warehouse, variant, type, quantity change,
-reference, and time, but no subject or client ID
-(`Apis/Inventory/nShop.Inventory.Domain/StockMovement.cs:25-34`). Inventory logs only failures
-(`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:168`), never the caller. So "which principal adjusted
-this stock?" cannot be answered, which matters more once KL-45 lets every principal call `AdjustStock`.
+- Actor identity comes from authenticated `HttpContext.User` via `IInventoryActorContext`: exactly one canonical
+  `actor_kind` (`user`, `service`, `system`) and exactly one non-empty mapped subject claim.
+- User/Service require a non-empty tenant from the validated `tenant_id` claim; System actors are denied before
+  permission resolution.
+- Grants are exact `ActorIdentity + TenantId + Permission` tuples. Empty valid grants produce `PermissionDenied`;
+  missing/invalid/unverifiable authorization information, resolver failures, and timeouts fail closed as `AuthorizationUnavailable`.
+- `RequireAuthorization()` still enforces authentication at the gRPC endpoint; Application authorization is
+  authoritative for operation permission. No roles, wildcards, caller bypass flags, or technical-internal privileged
+  requests exist.
+- Development uses `DevelopmentPermissionResolver`; IntegrationTest uses test-only `TestPermissionResolver`;
+  Production/Staging require `Trusted` authority and have no resolver, so they fail startup. No Trusted resolver,
+  Production grant governance, or Production activation exists.
 
-### 2.6 Service-to-service identity: token forwarding
+**Production blockers (unchanged by A4-4B):** approved Trusted authority (AD-07), V1 grant assignment (AD-11),
+revocation/staleness (AD-14), and durable authorization audit (AD-15). Global System identity receives no tenant
+permissions (AD-17). The previous authentication-only limitation **KL-45** is resolved for
+Development/IntegrationTest operation enforcement; Production activation remains blocked by the four blockers above.
 
-`InventoryBearerTokenInterceptor` copies the **incoming** HTTP request's `Authorization` header onto outgoing unary
-calls, unless the caller set one (`Apis/Inventory/nShop.Inventory.Client/InventoryBearerTokenInterceptor.cs:10-40`).
+**Deferred capabilities and workflow limitations:** resource-level authorization (AD-12) and service-to-tenant
+registry (AD-13) are deferred to A4-3B; `TenantSystemExecutionContext` (AD-10) is deferred and needed only when a
+tenant-scoped system workflow is introduced. These are not universal Production blockers, but workflows requiring
+resource ownership/assignment, service-to-tenant mapping, or tenant-scoped system execution cannot operate safely
+without them. Current Inventory has no reservation ownership (`OrderId`, `UserId`, or `CustomerId`), no warehouse
+assignment/ownership model, and no service-to-tenant mapping.
 
-- Every Inventory RPC is unary (`Apis/Inventory/nShop.Inventory.Api/Protos/inventory.proto:10-18`), so the
-  interceptor covers the contract **for asynchronous calls**. It overrides only `AsyncUnaryCall`; the generated
-  synchronous methods (for example `client.GetStockBalance(...)`) go through `BlockingUnaryCall`, which the base
-  `Interceptor` passes through unchanged, so they would be sent **without** the forwarded token (Observed from the
-  override set; no caller exists today).
-- It forwards the incoming `Authorization` value verbatim, whatever its scheme.
-- **Token passthrough** means the token's audience must include Inventory. Calls made from background work, which has
-  no `HttpContext`, carry no token and fail with `Unauthenticated`. **Alternative:** OAuth 2.0 token exchange
-  (RFC 8693) or client-credentials tokens for service identity.
-- **Observed:** no production code calls `RegisterInventoryClient`. Its only caller is
-  `Tests/nShop.Inventory.IntegrationTests/InventoryClientIntegrationTests.cs:18` (consistent with KL-27).
+**No audit trail of the actor (Observed, AD-15 deferred).** `StockMovement` is a business movement ledger that
+records tenant, warehouse, variant, type, quantity change, reference, and time, but no subject or client ID and no
+authorization decision (`Apis/Inventory/nShop.Inventory.Domain/StockMovement.cs`). It is not an authorization decision
+audit record. Inventory logs only failures, never the caller. So "which principal adjusted this stock?" still cannot
+be answered durably; durable authorization audit remains a Production blocker.
 
-### 2.7 Unused abstractions (KL-29)
+### 2.6 Service-to-service identity: credential-neutral client
 
-`nShop.Security.Abstractions` models `ActorIdentity` (user/service/system), `TenantExecutionContext` (which rejects an
-empty tenant), and `SystemExecutionContext`, with immutability tests (**28/28 run**). This is a good design for
-distinguishing "acting for a tenant" from "acting as the system", which is exactly the distinction the outbox worker
-and a future Catalog relay need. **No service uses it.** Treat it as design intent, not shipped behavior.
+The former `InventoryBearerTokenInterceptor` was removed in commit `e878f28`. `RegisterInventoryClient`
+(`Apis/Inventory/nShop.Inventory.Client/InventoryClientRegistrationExtensions.cs`) now registers a credential-neutral
+typed gRPC client and does not forward ambient HTTP `Authorization` headers or reuse an end-user token. Callers that
+require authentication must explicitly supply authorization metadata on each call; background/system callers must not
+synthesize or reuse an end-user token. No production code calls `RegisterInventoryClient`; tests use it. No service
+identity/token-exchange implementation exists yet.
+
+### 2.7 Security abstractions and deferred system context
+
+`nShop.Security.Abstractions` now backs Inventory operation authorization: `ActorIdentity` and
+`TenantExecutionContext` are used by `IInventoryActorContext`/`AuthorizationBehavior`/`InventoryAuthorizer`;
+`SystemExecutionContext` exists but is not a tenant-operation path. `TenantSystemExecutionContext` is deferred
+(AD-10), and `SystemExecutionContext` does not inherit tenant permissions. `nShop.Tenancy.Abstractions`, `Core.Constants`,
+and `Core.Api.Abstractions` remain mostly unused placeholders (KL-29 updated accordingly).
 
 ---
 
@@ -215,24 +247,27 @@ and a future Catalog relay need. **No service uses it.** Treat it as design inte
 | Tenant spoofing | Claim-only tenant resolution (Inventory) |
 | Developer forgets a filter | EF global filters + write validation |
 | Raw SQL bypasses ORM safety | Explicit predicates in raw SQL |
-| Misconfigured deployment runs open | Startup checks outside Development |
+| Misconfigured deployment runs open | Startup checks outside Development; environment/authority validation fails closed |
+| Unpermitted operation by a valid authenticated caller | Exact request→permission map + exact Actor+Tenant+Permission grant |
 | Cross-tenant key collisions | Tenant-leading composite keys |
 
 ## 4. Repository implementation
 
-See §2.2 (Inventory), §2.4 (Catalog), §2.6 (client).
+See §2.2 (Inventory), §2.4 (Catalog), §2.5 (authorization), §2.6 (client).
 
 ## 5. Important source-code references
 
 | Concern | Source |
 | --- | --- |
-| JWT options and startup checks | `Apis/Inventory/nShop.Inventory.Api/Program.cs:14-53` |
-| Tenant context | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs` |
-| Filters and write validation | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:29-36`, `:79-106` |
-| gRPC error mapping | `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:183-200` |
-| Token forwarding | `Apis/Inventory/nShop.Inventory.Client/InventoryBearerTokenInterceptor.cs` |
+| JWT options and startup checks | `Apis/Inventory/nShop.Inventory.Api/Program.cs` |
+| Environment mapping and startup authority validation | `Apis/Inventory/nShop.Inventory.Api/Authorization/` |
+| Actor and tenant context | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryActorContext.cs`, `HttpInventoryTenantContext.cs` |
+| Operation authorization behavior, grants, resolvers | `Apis/Inventory/nShop.Inventory.Application/Authorization/` |
+| Filters and write validation | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs` |
+| gRPC error mapping | `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs` |
+| Credential-neutral client | `Apis/Inventory/nShop.Inventory.Client/InventoryClientRegistrationExtensions.cs` |
 | Catalog search | `Apis/Catalog/nShop.Catalog.Api/CatalogApi.FulltextSearch.cs` |
-| Development transport settings | `Aspire/nShop.Aspire.EventStoreDB/EventStoreDBResourceBuilderExtensions.cs:36` |
+| Development transport settings | `Aspire/nShop.Aspire.EventStoreDB/EventStoreDBResourceBuilderExtensions.cs` |
 
 ## 6. Step-by-step flow: an Inventory call from another tenant
 
@@ -257,9 +292,9 @@ Returning `NotFound` rather than `PermissionDenied` for another tenant's resourc
 
 ## 7. Design patterns and principles
 
-Defense in depth; fail-safe defaults (`Guid.Empty` → deny); secure by configuration; ambient context
-(`IInventoryTenantContext`); shared database with discriminator columns (the "pool" tenancy model); least privilege
-(missing, §2.5).
+Defense in depth; fail-safe defaults (`Guid.Empty`/missing permission → deny; authority unavailable → fail closed);
+secure by configuration; ambient context (`IInventoryTenantContext`); shared database with discriminator columns (the
+"pool" tenancy model); least privilege through exact permission grants (§2.5).
 
 ## 8. Architectural decisions and trade-offs
 
@@ -268,8 +303,10 @@ Defense in depth; fail-safe defaults (`Guid.Empty` → deny); secure by configur
 | Pool model (shared tables, `tenant_id` column) | One schema and one migration path; cheap tenants | Isolation is only as strong as the filters; noisy neighbors share locks and indexes |
 | Ambient tenant context resolved per request | Handlers cannot forget to pass the tenant | Background work must construct a context explicitly (none exists today) |
 | Redundant layers (predicate + filter + write check) | A single bug does not leak data | More code; an admin or cross-tenant task would need `IgnoreQueryFilters` (no call exists today) plus a tenant-free write path, since layer 4 rejects `Guid.Empty` |
-| Token passthrough between services | Simple; preserves the user's identity | Audience coupling; no service identity |
-| Development skips auth checks | Easy startup | Local runs cannot authenticate without an external IdP (Inference) |
+| Permission-based operation authorization with exact Actor+Tenant+Permission grants | Least privilege for the nine operations without roles or wildcards | Requires a grant resolver; production governance and revocation are deferred blockers |
+| Environment-bound authority policy | Development/Test cannot masquerade as Production | Production and Staging/Other cannot start until an approved Trusted resolver exists |
+| Credential-neutral client; explicit per-call credentials | No ambient user-token forwarding to downstream services | Callers must supply credentials explicitly; no service identity/token exchange yet |
+| Development skips auth checks | Easy startup | Local runs cannot authenticate without an external IdP; no Development grants are configured by default (Inference) |
 
 Alternatives to the pool model: **schema per tenant** or **database per tenant** (stronger isolation, operational
 cost) and **PostgreSQL Row-Level Security** (enforced by the database even for raw SQL, but it requires setting a
@@ -277,12 +314,16 @@ session variable per transaction, which interacts with connection pooling).
 
 ## 9. What the implementation does well
 
-- Inventory never trusts client-supplied tenants, and it validates on both read and write. Its tests cover the
-  cross-tenant matrix, including `FOR UPDATE` and idempotency-key collisions across tenants
-  (`Tests/nShop.Inventory.IntegrationTests/StockOperationTests.cs:167`).
-- Startup refuses an insecure production configuration.
+- Inventory never trusts client-supplied tenants, and it validates on both read and write. Its tested cross-tenant
+  matrix includes `FOR UPDATE`, idempotency-key collisions, and operation-permission denial.
+- The nine operations enforce exact permission grants through an outermost MediatR behavior; denied/unavailable
+  requests do not reach handlers, start transactions, or create stock/movement/outbox side effects.
+- Startup refuses insecure production JWT configuration and fails closed on environment/authority/resolver mismatch;
+  Development/Test authorities cannot start Production or Staging/Other.
+- Real JWT integration tests use a local signed OIDC issuer and the actual JwtBearer pipeline, including negative
+  token cases and actor/tenant failures.
 - Error responses do not leak internals, and cross-tenant access looks like `NotFound`.
-- The unused `Security.Abstractions` design is sound and well tested.
+- `Security.Abstractions` execution contexts are now wired into Inventory authorization, with tests.
 
 ## 10. What could be improved
 
@@ -290,25 +331,29 @@ session variable per transaction, which interacts with connection pooling).
 | --- | --- | --- | --- |
 | 10.1 | KL-03 Catalog has no auth or tenancy | Mirror Inventory's approach (§2.4 list) | High |
 | 10.2 | KL-44 unvalidated references | Validate category existence and tenant on create/update; reject parent cycles | High |
-| 10.3 | KL-45 no per-operation authorization | Scope- or role-based policies (for example `inventory:adjust`) | Medium (depends on the caller model) |
-| 10.4 | Real JWT validation is untested | One test with a locally signed token and a configured key | High |
-| 10.5 | Development cannot authenticate (Inference) | A development token issuer or a documented development scheme | Medium |
+| 10.3 | Production authorization has no Trusted resolver, grant governance, revocation, or durable audit (AD-07, AD-11, AD-14, AD-15) | Design and approve a governed authority/grant model before Production activation | High |
+| 10.4 | Deferred capabilities: resource-level authorization and service-to-tenant registry (AD-12, AD-13) limit workflows requiring ownership/assignment or service-to-tenant mapping; TenantSystem (AD-10) is needed only for tenant-scoped system workflows | Define ownership/assignment/service mapping in A4-3B and system-tenant semantics in follow-ups; do not treat as universal Production blockers | High for affected workflows |
+| 10.5 | Development host has no configured grants by default and no local IdP | Provide a documented development issuer/grant setup without weakening Production policy | Medium |
 | 10.6 | Search ignores tenant and published status | Filter in the Elasticsearch query | High |
 
 ## 11. Failure scenarios and edge cases
 
 | Scenario | Result | Status |
 | --- | --- | --- |
-| No token to Inventory | `Unauthenticated` | Test-asserted (Docker) |
-| Token without `tenant_id` | `PermissionDenied` | Test-asserted (Docker) |
-| Tenant B reads tenant A's balance | `NotFound` | Test-asserted (Docker) |
+| No token / invalid signed token to Inventory | `Unauthenticated` | Test-confirmed (fake-auth + RealJwt) |
+| Missing/unknown/duplicate `actor_kind` or missing/invalid subject | `Unauthenticated` | Test-confirmed |
+| Token without `tenant_id` / invalid or empty tenant | `PermissionDenied` | Test-confirmed |
+| Valid actor without the operation permission | `PermissionDenied` | Test-confirmed |
+| Resolver unavailable or timeout | `Unavailable` | Test-confirmed (unavailable resolver; unit timeout) |
+| System actor on a tenant operation | `PermissionDenied`; resolver not called | Test-confirmed |
+| Tenant B reads tenant A's balance with valid own-tenant permission | `NotFound` | Test-confirmed |
 | Handler bug saves an entity of tenant A under context B | `InvalidOperationException` → `Internal` | Test-asserted (Docker) |
-| Production without `Authority` | Startup fails | Test-asserted (Docker) |
+| Production/Staging without Trusted resolver; Development/Test resolver in Production | Startup fails | Test-confirmed |
+| Production without `Authority`/`Audience` or insecure URL | Startup fails | Test-confirmed |
 | Catalog caller updates another tenant's product | Succeeds | Observed |
 | Catalog search | Returns all tenants' unpublished products | Observed |
 | Product created in a nonexistent category | Accepted | Observed (KL-44) |
-| Inventory client called from a background job | `Unauthenticated` (no `HttpContext`) | Inference |
-| Inventory client called with a generated **synchronous** method inside a request | Token not forwarded → `Unauthenticated` | Observed (interceptor overrides only `AsyncUnaryCall`); outcome Inference |
+| Inventory client called without explicit authorization metadata | `Unauthenticated` | Test-confirmed / client has no ambient forwarding |
 | A future `ExecuteUpdate` on a tenant-owned table | Filter still applies; `ValidateTrackedChanges` does not run | Inference from EF behavior; no such call today |
 
 ## 12. Alternative designs
@@ -325,8 +370,9 @@ session variable per transaction, which interacts with connection pooling).
 1. Tenant identity is a security property: derive it from authenticated claims only.
 2. Make "no tenant" a single, denied state.
 3. Layer enforcement so one forgotten predicate is not a breach.
-4. Test the real authentication path at least once; test handlers that replace it prove only authorization logic.
-5. Return `NotFound` for cross-tenant access.
+4. Test the real authentication path at least once; test handlers that replace it prove only post-authentication behavior.
+5. Return `NotFound` for cross-tenant access after operation authorization succeeds.
+6. Keep production authority activation behind explicit environment/authority policy; fail closed until a Trusted implementation is approved.
 
 ## 14. Cross-topic connections
 
@@ -341,19 +387,19 @@ session variable per transaction, which interacts with connection pooling).
 | # | Exercise | Location |
 | --- | --- | --- |
 | 1 | For every Inventory query and raw SQL statement, state which layers (explicit predicate, global filter, write check) protect it, and name the raw SQL statements that have **no** global filter, explaining what confines each one. Use §2.2's raw-SQL table to check your answer. | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/` |
-| 2 | Write a test that signs a JWT with a symmetric key and validates the real JwtBearer path. **Needs Docker** (the test class uses the PostgreSQL fixture). **Non-Docker alternative:** in a console app, build the same `TokenValidationParameters` as `Program.cs:42-52`, set `IssuerSigningKey` and `ValidIssuer`, and use `JsonWebTokenHandler.ValidateTokenAsync` to show which of a missing `tenant_id`, a wrong audience, and an expired token is rejected *by JWT validation* and which only by the handler guard | `Tests/nShop.Inventory.IntegrationTests/InventoryGrpcTests.cs`; `Apis/Inventory/nShop.Inventory.Api/Program.cs:37-53` |
-| 3 | Design Catalog tenant enforcement: where does the check go after `FindAsync`? | `Apis/Catalog/nShop.Catalog.Api/Handlers/Commands/UpdateCategoryCommandHandler.cs:12-21` |
+| 2 | Trace how `RealJwtInventoryGrpcTests` uses the local OIDC issuer and real JwtBearer to distinguish invalid JWT (`Unauthenticated`), missing tenant (`PermissionDenied`), missing permission (`PermissionDenied`), unavailable resolver (`Unavailable`), and cross-tenant `NotFound`. | `Tests/nShop.Inventory.IntegrationTests/RealJwtInventoryGrpcTests.cs`, `TestOidcIssuer.cs` |
+| 3 | Design Catalog tenant enforcement: where does the check go after `FindAsync`? | `Apis/Catalog/nShop.Catalog.Api/Handlers/Commands/UpdateCategoryCommandHandler.cs` |
 | 4 | Sketch PostgreSQL RLS policies for `stock_balances` and what changes in `InventoryDbContext` | `Persistence/Migrations` |
-| 5 | Decide how the outbox worker should represent itself using `SystemExecutionContext` | `nShop.Security.Abstractions` |
+| 5 | Explain why a System actor is rejected before permission resolution and why `TenantSystemExecutionContext` is deferred (AD-10). | `AuthorizationBehavior.cs`; `nShop.Security.Abstractions` |
 
 ## 16. Self-assessment questions
 
 <details><summary>1. Why does Inventory need both explicit predicates and global filters?</summary>They fail independently. The global filter does not cover <code>ExecuteSql</code> (the advisory locks) and adds nothing for the unfiltered outbox, so raw-SQL safety rests on the explicit tenant in the SQL text or lock key. Conversely, the filter protects a future LINQ query whose author forgets the predicate. Because the explicit <code>tenantId</code> and the filter both derive from the same claim, they cannot disagree in a correct request; they differ only in which programmer mistake they survive.</details>
 <details><summary>2. Why can the outbox worker read all tenants' messages without violating layer 4?</summary>Its tenant context is <code>Guid.Empty</code> (no <code>HttpContext</code>), which would make every tenant-owned write throw. But <code>OutboxMessage</code> has no <code>TenantId</code>, no filter, and is not in <code>ValidateTrackedChanges</code>'s type list; its lease updates also use <code>ExecuteUpdate</code>, which bypasses the change tracker entirely. The price is that tenant isolation moves downstream: <code>inventory.events</code> is a shared topic, and consumers must filter by the payload's <code>TenantId</code>.</details>
 <details><summary>3. What does `ITenancyEntity` on `UpdateCategoryCommand` guarantee?</summary>Nothing. The gRPC mapper never assigns <code>TenantId</code>, the handler never reads it, and the aggregate is loaded by ID alone. A marker interface without an enforcing component (a pipeline behavior or a post-load check) documents intent only; it can even mislead reviewers into assuming enforcement.</details>
-<details><summary>4. Why might Inventory be unusable locally?</summary>In Development the startup checks allow an empty <code>Authority</code> and <code>Audience</code>. JwtBearer then has no discovery document, hence no signing keys or issuer, and no audience to match, so every real token fails validation and every RPC returns <code>Unauthenticated</code> (Inference; no runtime test). The repository provides no identity provider or development token issuer.</details>
-<details><summary>5. What do the gRPC auth tests not prove?</summary>That real JWT validation works: signature, issuer, audience, and lifetime checks never run, because a header-based handler replaces the default scheme. They do prove (when run with Docker) the post-authentication path: claim parsing, the tenant guard, filters, and the <code>NotFound</code> mapping. Only the configured validation options are asserted.</details>
-<details><summary>6. A teammate adds <code>ExecuteUpdateAsync</code> to bulk-release expired reservations from a background job. Which layers still protect tenants?</summary>The global filter would apply to the translated query, but with the job's <code>Guid.Empty</code> context it would match <b>no</b> rows (silently doing nothing), and <code>ValidateTrackedChanges</code> would not run at all. A correct design needs an explicit system context (for example <code>SystemExecutionContext</code>, KL-29), <code>IgnoreQueryFilters</code> with an explicit tenant predicate per tenant, and a review rule for set-based writes.</details>
+<details><summary>4. Why might Inventory be unusable locally?</summary>In Development the JWT startup checks allow an empty <code>Authority</code> and <code>Audience</code>, and the Development permission resolver is registered with an empty grant set by default. Without an external identity provider or explicit development grants, real tokens or all operation calls fail closed. The repository provides no identity provider or development grant configuration.</details>
+<details><summary>5. What do the fake-auth gRPC tests not prove?</summary>They do not prove real JWT signature, issuer, audience, or lifetime validation because a header-based handler replaces the default scheme. The separate <code>RealJwtInventoryGrpcTests</code> do exercise the actual JwtBearer pipeline with a local signed OIDC issuer and cover those negative cases as well as operation authorization, actor/tenant failures, resolver unavailability, and side-effect prevention.</details>
+<details><summary>6. A teammate adds <code>ExecuteUpdateAsync</code> to bulk-release expired reservations from a background job. Which layers still protect tenants?</summary>The global filter would apply to the translated query, but with the job's <code>Guid.Empty</code> context it would match <b>no</b> rows (silently doing nothing), and <code>ValidateTrackedChanges</code> would not run at all. A correct design needs an explicit system/tenant system context (<code>SystemExecutionContext</code> today; <code>TenantSystemExecutionContext</code> deferred under AD-10), <code>IgnoreQueryFilters</code> with an explicit tenant predicate per tenant, and a review rule for set-based writes.</details>
 
 ## 17. Further reading
 

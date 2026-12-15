@@ -1,26 +1,28 @@
 # Cross-Cutting Concerns and Conventions
 
-> Topic: Security, tenancy, observability, error handling, and code conventions · Last verified: 2026-12-14 · Status: Verified
+> Topic: Security, tenancy, observability, error handling, and code conventions · Last verified: 2026-12-15 (security/A4-4B) · Status: Verified
 > Related: [known-limitations](./known-limitations.md), [inventory](./services/inventory.md#security-and-tenancy)
 
 ## Security and tenancy
 
 | Concern | Catalog | Inventory |
 | --- | --- | --- |
-| Authentication | **None** (KL-03) | JWT bearer; issuer, audience, signing key, and lifetime are validated (`Apis/Inventory/nShop.Inventory.Api/Program.cs:37-54`) |
-| Authorization | None | `RequireAuthorization()` on the gRPC service; no policies |
-| Tenant source | Request body `TenantId` on create only | `tenant_id` claim only (`HttpInventoryTenantContext.cs`) |
-| Tenant enforcement | None on reads or updates | Handler check, EF query filters, and write validation (`InventoryDbContext.cs`) |
-| Service-to-service auth | n/a | `InventoryBearerTokenInterceptor` forwards the caller's bearer token |
+| Authentication | **None** (KL-03) | JWT bearer; issuer, audience, signing key, and lifetime are validated (`Apis/Inventory/nShop.Inventory.Api/Program.cs`); real JWT tests use a local OIDC issuer |
+| Authorization | None | `RequireAuthorization()` at gRPC plus A4-4B operation permissions for all nine RPCs via outermost MediatR `AuthorizationBehavior`; exact Actor+Tenant+Permission grant |
+| Tenant source | Request body `TenantId` on create only | `tenant_id` claim only (`HttpInventoryTenantContext.cs`); actor requires explicit `actor_kind` + subject (`HttpInventoryActorContext.cs`) |
+| Tenant enforcement | None on reads or updates | Operation behavior, handler check, EF query filters, and write validation (`InventoryDbContext.cs`) |
+| Service-to-service auth | n/a | Credential-neutral typed client; no ambient `Authorization` forwarding; callers supply auth metadata explicitly |
+| Production authorization | n/a | **Blocked:** no Trusted resolver, grant governance, revocation, or durable audit; Production/Staging fail startup |
 
-Shared abstractions exist but **are not wired into either service**. `nShop.Security.Abstractions` defines
-`ActorIdentity`, `ActorKind`, `RequestExecutionContext`, `TenantExecutionContext`, and `SystemExecutionContext`.
-`nShop.Tenancy.Abstractions` defines `Tenant`, `ITenantResolver`, the host-name matchers, and `TenancyExtensions`
-(KL-29). If you introduce them, update this table.
+`nShop.Security.Abstractions` (`ActorIdentity`, `ActorKind`, `RequestExecutionContext`, `TenantExecutionContext`,
+`SystemExecutionContext`) is wired into Inventory operation authorization. `TenantSystemExecutionContext` remains
+deferred (AD-10), and `nShop.Tenancy.Abstractions` resolvers remain mostly unused (KL-29 updated).
 
-Also see KL-44 (Catalog references are not validated for existence or tenant) and KL-45 (Inventory authorization is authentication-only).
-Deep dive: [Topic 09: multitenancy and security](../learning/09-multitenancy-and-security.md), which covers the four Inventory enforcement layers,
-the development-only weakenings, and the fact that the gRPC tests replace real JWT validation with a header-based test scheme.
+Also see KL-44 (Catalog references are not validated for existence or tenant) and KL-45 (resolved for A4-4B
+Development/IntegrationTest operation enforcement; Production activation remains blocked).
+Deep dive: [Topic 09: multitenancy and security](../learning/09-multitenancy-and-security.md), which covers the
+operation-authorization pipeline, real JWT coverage, the four Inventory tenant-enforcement layers, development
+weakening, and Production blockers.
 
 ## Observability
 

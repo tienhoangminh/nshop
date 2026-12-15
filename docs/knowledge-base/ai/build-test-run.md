@@ -39,7 +39,7 @@ dotnet run --project nShop.AppHost
 | SyncService is not started by the AppHost, so Catalog reads return nothing | KL-18 |
 | The Inventory schema is not migrated automatically. Apply the EF migrations from `Apis/Inventory/nShop.Inventory.Infrastructure` (the design-time factory is `Persistence/InventoryDesignTimeDbContextFactory.cs`). | KL-31 |
 | The relay start positions default to `Start` (replay all history) | [catalog-relay](./services/catalog-relay.md#configuration) |
-| Inventory calls need a JWT with a `tenant_id` claim; no identity provider is included | `Apis/Inventory/nShop.Inventory.Api/README.md` |
+| Inventory calls need a JWT with `tenant_id`, one canonical `actor_kind`, and one mapped subject claim plus an operation grant; Development registers a Development resolver with no grants by default, IntegrationTest is test-only, and Production/Staging require a Trusted resolver that is absent (startup blocked). No identity provider is included. | `Apis/Inventory/nShop.Inventory.Api/README.md`; [learning/09](../learning/09-multitenancy-and-security.md) |
 
 ## Known environment issue (2026-12-14)
 

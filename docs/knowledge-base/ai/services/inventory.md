@@ -1,6 +1,6 @@
 # Inventory Service
 
-> Topic: Stock balances, reservations, movements, idempotency, outbox · Components: `nShop.Inventory.{Api,Application,Domain,Infrastructure,Client}` · Last verified: 2026-12-14 · Status: Verified
+> Topic: Stock balances, reservations, movements, idempotency, outbox, operation authorization · Components: `nShop.Inventory.{Api,Application,Domain,Infrastructure,Client}` · Last verified: 2026-12-15 (A4-4B authorization update) · Status: Verified
 > Related: [ConcurrencyStrategy.md](../../../../Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/ConcurrencyStrategy.md) (authoritative design note), [Inventory README](../../../../Apis/Inventory/nShop.Inventory.Api/README.md) (API contract and authentication), [data-stores](../data-stores.md), [messaging-map](../messaging-map.md)
 
 ## Responsibility and boundaries
@@ -17,31 +17,34 @@
 
 | Entry | Location |
 | --- | --- |
-| Host | `Apis/Inventory/nShop.Inventory.Api/Program.cs`. JWT validation (`:14-54`), outbox meter (`:56-57`), `HttpInventoryTenantContext` (`:57-58`), `AddInfrastructure` (`:59`), `UseAuthentication/Authorization`, and `MapGrpcService<InventoryGrpcService>().RequireAuthorization()` (`:67`) |
-| gRPC contract | `Apis/Inventory/nShop.Inventory.Api/Protos/inventory.proto:9-18`, package `inventory`. Quantities are decimal **strings** and IDs are UUID strings. |
-| gRPC service | `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs`. It parses input (`ParseGuid` rejects empty GUIDs, `ParseQuantity` requires scale ≤ 3 and the supported range), sends to MediatR, then `RequireResult` → `MapError` (`:183-205`). `ExecuteAsync` turns unexpected exceptions into `Internal` (`:152-171`). |
-| DI | `Apis/Inventory/nShop.Inventory.Application/DependencyInjection.cs` (MediatR), `Apis/Inventory/nShop.Inventory.Infrastructure/DependencyInjection.cs` (DbContext, repositories, Kafka producer, `KafkaEventBus`, outbox publisher and hosted service) |
+| Host | `Apis/Inventory/nShop.Inventory.Api/Program.cs`. JWT validation, `AddInventoryAuthorization(builder.Environment)` (startup authority validation), outbox meter, `HttpInventoryTenantContext`, `HttpInventoryActorContext`, `AddInfrastructure`, `UseAuthentication/Authorization`, and `MapGrpcService<InventoryGrpcService>().RequireAuthorization()` |
+| gRPC contract | `Apis/Inventory/nShop.Inventory.Api/Protos/inventory.proto`, package `inventory`. Quantities are decimal **strings** and IDs are UUID strings. |
+| gRPC service | `Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs`. It parses input (`ParseGuid` rejects empty GUIDs, `ParseQuantity` requires scale ≤ 3 and the supported range), sends to MediatR, then `RequireResult` → `MapError`. `ExecuteAsync` maps authorization exceptions and turns unexpected exceptions into `Internal`. |
+| DI | `Apis/Inventory/nShop.Inventory.Application/DependencyInjection.cs` (MediatR, authorizer/options, open generic `AuthorizationBehavior`), `Apis/Inventory/nShop.Inventory.Api/Authorization/` (environment mapping, startup validator, Development resolver registration), `Apis/Inventory/nShop.Inventory.Infrastructure/DependencyInjection.cs` (DbContext, repositories, Kafka producer, `KafkaEventBus`, outbox publisher and hosted service) |
 | Outbox worker | `Apis/Inventory/nShop.Inventory.Infrastructure/Publishing/OutboxPublisherBackgroundService.cs`, running in the API process |
-| Typed client | `Apis/Inventory/nShop.Inventory.Client/InventoryClientRegistrationExtensions.cs` plus `InventoryBearerTokenInterceptor.cs` (forwards the incoming `Authorization` header; unary calls only). No service in the repo uses it; only tests do. |
+| Typed client | `Apis/Inventory/nShop.Inventory.Client/InventoryClientRegistrationExtensions.cs`: credential-neutral typed client; does not forward ambient `Authorization`; callers supply auth metadata explicitly. No service in the repo uses it; only tests do. |
 
 ### RPC → handler → error map
 
-| RPC | Handler (`Application/Handlers/`) | Idempotency | Outbox event |
-| --- | --- | --- | --- |
-| GetStockBalance | `GetStockBalanceQueryHandler` | n/a | — |
-| GetStockReservation | `GetStockReservationQueryHandler` | n/a | — |
-| ReserveStock | `ReserveStockCommandHandler` | `ReservationRequestId` plus a unique index | `StockReservedIntegrationEvent` |
-| ReleaseStockReservation | `ReleaseStockReservationCommandHandler` | **none** (KL-22) | `StockReservationReleasedIntegrationEvent` |
-| FulfillStockReservation | `FulfillStockReservationCommandHandler` | **none** (KL-22) | `StockReservationFulfilledIntegrationEvent` |
-| ReceiveStock | `ReceiveStockCommandHandler` | `IdempotencyKey` + SHA-256 fingerprint | `StockReceivedIntegrationEvent` |
-| AdjustStock / ReturnStock | `AdjustStockCommandHandler` / `ReturnStockCommandHandler` | `IdempotencyKey` + fingerprint | — (KL-23) |
-| TransferStock | `TransferStockCommandHandler` | `IdempotencyKey` + fingerprint (includes `TransferId`) | — (KL-23) |
+| RPC | Handler (`Application/Handlers/`) | Permission | Idempotency | Outbox event |
+| --- | --- | --- | --- | --- |
+| GetStockBalance | `GetStockBalanceQueryHandler` | `inventory.balance.read` | n/a | — |
+| GetStockReservation | `GetStockReservationQueryHandler` | `inventory.reservation.read` | n/a | — |
+| ReserveStock | `ReserveStockCommandHandler` | `inventory.reservation.reserve` | `ReservationRequestId` plus a unique index | `StockReservedIntegrationEvent` |
+| ReleaseStockReservation | `ReleaseStockReservationCommandHandler` | `inventory.reservation.release` | **none** (KL-22) | `StockReservationReleasedIntegrationEvent` |
+| FulfillStockReservation | `FulfillStockReservationCommandHandler` | `inventory.reservation.fulfill` | **none** (KL-22) | `StockReservationFulfilledIntegrationEvent` |
+| ReceiveStock | `ReceiveStockCommandHandler` | `inventory.stock.receive` | `IdempotencyKey` + SHA-256 fingerprint | `StockReceivedIntegrationEvent` |
+| AdjustStock | `AdjustStockCommandHandler` | `inventory.stock.adjust` | `IdempotencyKey` + fingerprint | — (KL-23) |
+| ReturnStock | `ReturnStockCommandHandler` | `inventory.stock.return` | `IdempotencyKey` + fingerprint | — (KL-23) |
+| TransferStock | `TransferStockCommandHandler` | `inventory.stock.transfer` | `IdempotencyKey` + fingerprint (includes `TransferId`) | — (KL-23) |
 
-`InventoryError` → gRPC (`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs:183-205`):
+`InventoryError` → gRPC (`Apis/Inventory/nShop.Inventory.Api/InventoryGrpcService.cs`):
 
 | `InventoryError` | gRPC status |
 | --- | --- |
-| `InvalidTenantContext` | PermissionDenied |
+| `InvalidExecutionContext` | Unauthenticated |
+| `InvalidTenantContext`, `PermissionDenied` | PermissionDenied |
+| `AuthorizationUnavailable` | Unavailable |
 | `InvalidQuantity`, `InvalidReservationRequestId`, `InvalidIdempotencyKey`, `InvalidTransfer` | InvalidArgument |
 | `StockNotFound`, `ReservationNotFound` | NotFound |
 | `InsufficientAvailableQuantity`, `InvalidReservationState` | FailedPrecondition |
@@ -136,11 +139,14 @@ Deep dive: [learning Topic 05](../../learning/05-transactional-outbox.md).
 
 ## Security and tenancy
 
-- JWT bearer authentication is configured. Outside Development, `Authentication:Authority` (HTTPS) and `Authentication:Audience` are required (`Apis/Inventory/nShop.Inventory.Api/Program.cs:18-33`).
-- The tenant is taken **only** from the `tenant_id` claim; it is `Guid.Empty` when missing (`Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs:9-23`).
-- Handlers reject an empty tenant (`Apis/Inventory/nShop.Inventory.Application/Handlers/InventoryHandler.cs:11`). EF global query filters scope reads to the tenant (`Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:29-36`). `ValidateTrackedChanges` rejects writes that belong to another tenant (`:79-106`).
-- There are no role or scope policies: any authenticated token with a tenant claim can call any RPC (KL-45).
-- The gRPC integration tests replace JWT with a header-based test scheme, so real token validation is untested; only the options are asserted. In Development with no authority, real tokens probably cannot validate (Inference).
+- JWT bearer authentication is configured. Outside Development, `Authentication:Authority` (HTTPS) and `Authentication:Audience` are required (`Apis/Inventory/nShop.Inventory.Api/Program.cs`). Real JWT tests use a local HTTPS OIDC issuer and the actual JwtBearer pipeline.
+- The tenant is taken **only** from the validated `tenant_id` claim; it is `Guid.Empty` when missing/invalid (`HttpInventoryTenantContext.cs`). Request payloads cannot supply or override tenant identity.
+- Actor identity (`HttpInventoryActorContext.cs`) requires one explicit canonical `actor_kind` (`user`, `service`, `system`) and one non-empty mapped subject claim; missing, duplicate, unknown, or invalid identity fails closed as `Unauthenticated`.
+- A4-4B operation authorization is enforced by outermost MediatR `AuthorizationBehavior` for all nine RPCs (mapping in the RPC table above). Unmapped requests fail closed. Grants require exact `ActorIdentity + TenantId + Permission`; empty grants are `PermissionDenied`, unavailable/invalid authority is `AuthorizationUnavailable` (`Unavailable`). User/Service require a tenant; System is denied before permission resolution.
+- `RequireAuthorization()` still requires authentication at the gRPC endpoint. No roles, wildcards, caller bypass flags, technical-internal privileged requests, nested privileged `Send`, or notification bypasses exist.
+- Environment/authority startup policy: Development→Development resolver only; IntegrationTest→test-only Test resolver; Production/Staging→Trusted required. No Trusted resolver exists, so Production and Staging/Other fail startup; Development/Test resolvers in Production fail. Missing/multiple resolvers and invalid options fail startup. Production operation authorization is **not operational**. Production blockers: AD-07, AD-11, AD-14, AD-15. Deferred capabilities: AD-12/AD-13 (resource-level authorization and service-to-tenant registry; workflows requiring ownership/assignment or service-to-tenant mapping cannot safely operate without them) and AD-10 (`TenantSystemExecutionContext`, needed only for tenant-scoped system workflows).
+- Handlers still reject an empty tenant; EF global query filters and `ValidateTrackedChanges` remain tenant defense layers. Denied/unavailable requests do not reach handlers, start transactions, or create stock/movement/outbox side effects.
+- Fake-auth integration tests use `InventoryTestAuthenticationHandler`; `RealJwtInventoryGrpcTests` separately cover real JWT validation/claims. Test evidence (2026-12-15): UnitTests 184/184, IntegrationTests 145/145.
 
 Deep dive: [learning Topic 09](../../learning/09-multitenancy-and-security.md).
 
@@ -161,19 +167,21 @@ call `Migrate`.
 
 | File | Covers | Docker |
 | --- | --- | --- |
-| `Tests/nShop.Inventory.UnitTests/*` (58 executions: 49 facts + 9 theory cases) | Domain invariants, handlers with fakes (`InventoryApplicationTestContext.cs`), quantity precision, fingerprints | no |
+| `Tests/nShop.Inventory.UnitTests/*` (184 executions; includes 126 authorization cases) | Domain invariants, handler fakes, quantity precision, fingerprints, permission map/grants/authorizer/behavior/authority policy | no |
 | `Tests/nShop.Inventory.IntegrationTests/StockReservationWorkflowTests.cs` (15) | Concurrent reserve, release, and fulfill; no overselling; opposing transfers without deadlock | yes (`PostgreSqlFixture.cs`) |
 | `.../StockOperationTests.cs` (22) | Idempotency replay and conflict, concurrent same-key requests, rollback, transfers | yes |
 | `.../OutboxPublisherTests.cs` (13) | Restart, retry, quarantine, lease fencing, duplicate after a crash | yes |
 | `.../InventoryPersistenceTests.cs` (14) | Tenant isolation, uniqueness, movement immutability | yes |
-| `.../InventoryGrpcTests.cs` (14) | End-to-end gRPC with JWT and tenant claim, status codes, startup configuration validation | yes |
-| `.../InventoryClientIntegrationTests.cs` (2) | Typed client and token forwarding | yes |
+| `.../InventoryGrpcTests.cs` (38) | Fake-auth end-to-end gRPC, operation permissions, invalid actor/tenant, startup fail-closed matrix, side-effect probes | yes |
+| `.../RealJwtInventoryGrpcTests.cs` (25) | Real signed-JWT pipeline, negative JWT cases, User/Service/System authorization, grants, unavailable resolver, cross-tenant isolation | yes |
+| `.../InventoryClientIntegrationTests.cs` (1) | Credential-neutral typed client registration | yes |
+| `.../TestPermissionResolverTests.cs`, `TestAuthorityPolicyTests.cs` (17) | Test authority classification, exact grants, resolver failure/call count | no |
 
-**Gaps:** no test covers retrying Release or Fulfill (KL-22) or Kafka partitioning and ordering (KL-21).
+**Gaps:** no test covers retrying Release or Fulfill (KL-22) or Kafka partitioning and ordering (KL-21). Production authorization is not active.
 
 ## Known limitations
 
-KL-21, KL-22, KL-23, KL-24, KL-25, KL-26 (health endpoints), KL-27 (no consumer), KL-31 (no runtime migration), KL-37 (no retention), KL-38 (terminal quarantine).
+KL-21, KL-22, KL-23, KL-24, KL-25, KL-26 (health endpoints), KL-27 (no consumer), KL-31 (no runtime migration), KL-37 (no retention), KL-38 (terminal quarantine). KL-45 is resolved for A4-4B Development/IntegrationTest operation authorization; Production activation and its authority/grant/revocation/audit blockers remain.
 
-Unit tests (`Tests/nShop.Inventory.UnitTests`): 58/58 passed on 2026-12-14 with the isolated NuGet config. The Docker-based integration tests were not run.
+Unit tests (`Tests/nShop.Inventory.UnitTests`): 184/184 passed on 2026-12-15. Inventory integration tests: 145/145 passed on 2026-12-15 (Docker available).
 The Kafka and serialization boundary checks are in `docs/knowledge-base/tools/verification/topic-05-outbox/` (7/7).

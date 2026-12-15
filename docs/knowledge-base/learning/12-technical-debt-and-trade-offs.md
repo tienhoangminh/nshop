@@ -137,9 +137,13 @@ flowchart LR
 ### Tier 2: structural and maintainability
 
 KL-46 (tracing and pipeline metrics, M–L), KL-19 (consumer concurrency, M–L), KL-37 (retention, S–M), KL-02 (error
-mapping, S–M), KL-28 (central package management, M), KL-30 (contracts project, S–M), KL-10 and KL-29 (delete dead
-code, S), KL-45 (authorization policies, S once the caller model is known), KL-07 (aggregate guards, S), KL-20 (state
-mapping, S), KL-40 (start `Consume` on a background thread, S), KL-32 (aggregate exceptions, S).
+mapping, S–M), KL-28 (central package management, M), KL-30 (contracts project, S–M), KL-10 and remaining unused
+parts of KL-29 (delete dead code, S), KL-07 (aggregate guards, S), KL-20 (state mapping, S), KL-40 (start `Consume` on
+a background thread, S), KL-32 (aggregate exceptions, S). **A4-4B update:** KL-45 operation authorization is
+implemented for Development/IntegrationTest; Production activation remains blocked by AD-07/AD-11/AD-14/AD-15.
+Deferred capabilities AD-12/AD-13 (resource-level authorization and service-to-tenant registry) limit workflows
+requiring ownership/assignment or service-to-tenant mapping; AD-10 (`TenantSystemExecutionContext`) is needed only for
+tenant-scoped system workflows.
 
 ### Accept, document, or guard (not debt to pay)
 

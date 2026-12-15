@@ -64,7 +64,7 @@ already covers them, to avoid duplicating content.
 | 06 | [Concurrency control: optimistic vs pessimistic](./06-concurrency-control.md) | **Verified** (DB behavior Test-asserted with Docker, not run) | Advanced | SQL transactions | Advisory locks + `FOR UPDATE`, lock ordering, deadlock avoidance, EventStoreDB expected revision | Inventory handlers and repositories; `EventStoreDBRepository` | 05, 07 |
 | 07 | [Idempotent APIs](./07-idempotent-apis.md) | **Verified** | Intermediate | — | Request IDs, idempotency keys, fingerprints, stored results, conflicts | `OperationRequestFingerprint`, Inventory handlers | 06 |
 | 08 | [Architecture styles compared (ES/CQRS vs Clean Architecture)](./08-architecture-styles-compared.md) | **Verified** | Advanced | 01, 04, 05 | Matching a style to the domain; coupling; testability | Both bounded contexts | all |
-| 09 | [Multitenancy and security](./09-multitenancy-and-security.md) | **Verified** (tenant tests Test-asserted with Docker, not run) | Intermediate | — | Tenant from claims, EF query filters, write validation, the missing Catalog auth | Inventory API/DbContext; Catalog API | 08 |
+| 09 | [Multitenancy and security](./09-multitenancy-and-security.md) | **Verified** (A4-4B tests run: UnitTests 184/184, IntegrationTests 145/145) | Intermediate | — | Tenant from claims, EF query filters, write validation, A4-4B operation permissions, Production blockers, missing Catalog auth | Inventory API/Authorization/DbContext; Catalog API | 08 |
 | 10 | [Observability and operations](./10-observability-and-operations.md) | **Verified** (harness B1–B2 runtime-confirmed) | Intermediate | — | OpenTelemetry defaults, custom meters, missing trace propagation, health endpoints | `nShop.ServiceDefaults`, `nShop.AppDefaults`, `OutboxMetrics` | 12 |
 | 11 | [Testing with real infrastructure](./11-testing-with-real-infrastructure.md) | **Verified** (188 non-Docker executions run) | Intermediate | — | Testcontainers, fakes via `DispatchProxy`, tests that pass for the wrong reason | `Tests/*` | 01, 12 |
 | 12 | [Technical debt and trade-offs](./12-technical-debt-and-trade-offs.md) | **Verified** (synthesis) | Expert | most of the above | Prioritizing KL-xx by impact and cost | `ai/known-limitations.md` | all |
@@ -114,9 +114,10 @@ Use this table to find where in the repository a concept is demonstrated. "T01 �
 | Event schema as a persisted contract; upcasting | Event type mapper; `NormalizeLegacyParentId` | T04 §2.2, §2.5 |
 | Tolerant reader vs fail-fast on unknown events | `EventStoreDBRepository.FindAsync` vs relay | T04 §2.6 (KL-41) |
 | Idempotency keys, fingerprints, natural keys, retry safety of RPCs | Inventory handlers; Catalog command handlers | T07 §2.2–2.4 (KL-43) |
-| Tenant from claims, EF global query filters, write validation, defense in depth | `HttpInventoryTenantContext`, `InventoryDbContext` | T09 §2.2 |
-| Secure-by-configuration startup checks; development weakenings | Inventory `Program.cs`; AppHost; Aspire EventStoreDB resource | T09 §2.3 |
-| Token passthrough vs service identity | `InventoryBearerTokenInterceptor` | T09 §2.6 |
+| Tenant from claims, EF global query filters, write validation, operation authorization, defense in depth | `HttpInventoryTenantContext`, `HttpInventoryActorContext`, `AuthorizationBehavior`, `InventoryDbContext` | T09 §2.2, §2.5 |
+| Secure-by-configuration startup checks; environment/authority policy; development weakenings | Inventory `Program.cs`; `InventoryAuthorizationStartupValidator`; AppHost; Aspire EventStoreDB resource | T09 §2.3 |
+| Exact operation permissions and fail-closed grants | `InventoryRequestAuthorizationMap`, `InventoryAuthorizer`, `DevelopmentPermissionResolver` / test resolver | T09 §2.5 |
+| Credential-neutral service client vs explicit per-call auth | `InventoryClientRegistrationExtensions` | T09 §2.6 |
 | Trace context propagation across async hops (missing) | Relay headers; `KafkaEventBus`; outbox | T10 §2.2 (KL-46) |
 | Queue SLIs: oldest-item age, gauge freshness | `OutboxMetrics`, `OutboxPublisher` | T10 §2.3 (KL-47) |
 | Liveness vs readiness vs progress | `nShop.ServiceDefaults` | T10 §2.4 (KL-48) |
@@ -150,9 +151,10 @@ Use this table to find which concepts a component demonstrates.
 | `Apis/Catalog/nShop.Catalog.Abstractions/Aggregates/*` | Event-sourced aggregates, Apply/raise, invariants in Apply, retry safety | 04, 07 |
 | `Apis/Catalog/nShop.Catalog.Api/Handlers/Commands/*` | Vertical slices, server-generated IDs (not retry-safe), missing reference validation | 07, 08, 09 |
 | `Apis/Inventory/nShop.Inventory.Application/OperationRequestFingerprint.cs` | Canonical request fingerprints for idempotency keys | 07 |
-| `Apis/Inventory/nShop.Inventory.Api/Program.cs`, `Tenancy/HttpInventoryTenantContext.cs` | JWT validation, secure-by-configuration, claim-based tenancy | 09 |
+| `Apis/Inventory/nShop.Inventory.Api/Program.cs`, `Tenancy/HttpInventoryTenantContext.cs`, `Tenancy/HttpInventoryActorContext.cs` | JWT validation, secure-by-configuration, claim-based tenancy, actor identity | 09 |
+| `Apis/Inventory/nShop.Inventory.Application/Authorization/*` | Operation permissions, grant resolution, fail-closed authorization behavior | 09 |
 | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs` | Global query filters, write validation, defense in depth | 09 |
-| `Apis/Inventory/nShop.Inventory.Client/InventoryBearerTokenInterceptor.cs` | Token passthrough vs service identity | 09 |
+| `Apis/Inventory/nShop.Inventory.Client/InventoryClientRegistrationExtensions.cs` | Credential-neutral client; explicit per-call auth | 09 |
 | `nShop.ServiceDefaults/Extensions.cs`, `nShop.AppDefaults/AppDefaultsExtensions.cs` | OpenTelemetry baseline, health endpoints, exporters | 10 |
 | `Apis/Inventory/nShop.Inventory.Infrastructure/Publishing/OutboxMetrics.cs` | Queue SLIs, gauge freshness | 10 |
 | `Tests/nShop.Inventory.IntegrationTests/*` | Testcontainers, trigger-based failure injection, start-gated concurrency, in-process hosts | 11 |

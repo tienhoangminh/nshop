@@ -3,10 +3,12 @@
 Inventory exposes its business API through gRPC over HTTP/2. The protobuf
 contract is `Protos/inventory.proto`; it covers stock balance lookup,
 reservation lifecycle, receipt, adjustment, return, and transfer operations.
-The `nShop.Inventory.Client` project registers a typed client with service
-discovery and forwards the current HTTP request's bearer token when present.
-All business RPCs require authentication; tenant identity is read only from
-the authenticated `tenant_id` claim and is never accepted in a request.
+The `nShop.Inventory.Client` project registers a credential-neutral typed client
+with service discovery; it does not forward ambient HTTP authorization headers.
+Callers that require authentication must supply authorization metadata explicitly.
+All business RPCs require authentication and an operation permission; tenant
+identity is read only from the authenticated `tenant_id` claim and is never
+accepted in a request.
 
 Quantity fields use invariant-culture decimal strings, not floating-point
 protobuf numbers. This preserves PostgreSQL `numeric(18,3)` values exactly.
@@ -26,6 +28,28 @@ request body. Missing or malformed tenant claims are denied. The actual issuer,
 audience, signing keys, and tenant-claim issuance policy must be configured and
 verified with the deployment's identity provider; this repository does not
 provide an identity provider.
+
+Operation authorization is permission-based. Tokens must also contain exactly one
+canonical `actor_kind` (`user`, `service`, or `system`) and one non-empty mapped
+subject claim (`sub` is mapped by JwtBearer to `ClaimTypes.NameIdentifier`).
+Missing, duplicate, malformed, or unsupported identity/tenant claims fail closed.
+Authorization is enforced by the outermost MediatR behavior using the exact
+`ActorIdentity + TenantId + Permission` grant; System actors are denied on
+tenant-scoped operations. The nine operation permissions are
+`inventory.balance.read`, `inventory.reservation.read`,
+`inventory.reservation.reserve`, `inventory.reservation.release`,
+`inventory.reservation.fulfill`, `inventory.stock.receive`,
+`inventory.stock.adjust`, `inventory.stock.return`, and
+`inventory.stock.transfer`.
+
+Authorization authority is bound to the actual host environment: Development
+accepts only a Development resolver (registered with no grants by default),
+IntegrationTest accepts only a Test resolver (test infrastructure), and
+Production/Staging require a Trusted resolver. **No Trusted resolver exists in
+this repository, so Production and Staging authorization startup remains
+blocked.** No production grant governance, revocation, or durable audit is
+implemented; those decisions require explicit approval before Production
+activation.
 
 The RPCs are `GetStockBalance`, `ReserveStock`, `GetStockReservation`,
 `ReleaseStockReservation`, `FulfillStockReservation`, `ReceiveStock`,

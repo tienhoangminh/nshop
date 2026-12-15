@@ -57,7 +57,7 @@ flowchart TB
 | Event publication | Relay from the event store (Topic 02); no dual write | Transactional outbox (Topic 05) |
 | Event contracts | Two: persisted domain events (also the projection contract) + public integration events | One: integration events, created in the application layer (`Apis/Inventory/nShop.Inventory.Application/Handlers/ReserveStockCommandHandler.cs:80-81`) |
 | Moving parts at runtime | EventStoreDB, Kafka, MongoDB, Elasticsearch, Redis, relay, SyncService | PostgreSQL, Kafka, outbox publisher |
-| Security and tenancy | None (KL-03) | Claim-based, four layers (Topic 09) |
+| Security and tenancy | None (KL-03) | Claim-based tenancy + A4-4B operation permissions (Development/IntegrationTest; Production blocked); four tenant layers (Topic 09) |
 
 ### 2.2 Dependency structure (Observed in `*.csproj`)
 

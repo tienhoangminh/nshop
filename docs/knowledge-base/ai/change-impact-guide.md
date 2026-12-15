@@ -1,6 +1,6 @@
 # Change Impact Guide
 
-> Topic: Changed path → affected behavior, tests, and KB documents · Last verified: 2026-12-14 · Status: Verified
+> Topic: Changed path → affected behavior, tests, and KB documents · Last verified: 2026-12-15 (A4-4B security rows) · Status: Verified
 > Related: [known-limitations](./known-limitations.md), [README](./README.md)
 
 Use this guide for impact analysis, code review, and **knowledge-base maintenance**. Learning documents cite source lines too, so check them with `node docs/knowledge-base/tools/validate-kb.js` after any change. When a change touches a path in the
@@ -21,9 +21,10 @@ left column, re-verify the listed documents and update their `Last verified` dat
 | `Apis/Inventory/nShop.Inventory.Domain/**` | Stock invariants; numeric precision | Inventory.UnitTests | inventory |
 | `Apis/Inventory/nShop.Inventory.Application/IntegrationEvents/**` | **Persisted and external contract.** The outbox stores `EventType = FullName` and the JSON payload (`Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/OutboxMessage.cs:34-40`); the publisher accepts only the four whitelisted `FullName`s (`Apis/Inventory/nShop.Inventory.Infrastructure/Publishing/InventoryIntegrationEventDeserializer.cs:10-30`), so renaming or moving a type quarantines every pending row of the old name (KL-38: no requeue). The Kafka key is the type name (KL-21). Field changes reach external `inventory.events` consumers (KL-27). | Inventory.UnitTests, `OutboxPublisherTests`; re-run `docs/knowledge-base/tools/verification/topic-05-outbox` | inventory, messaging-map, learning/05 |
 | `Apis/Inventory/nShop.Inventory.Application/Handlers/**` | Lock order, idempotency, outbox inclusion | Inventory.UnitTests, `StockOperationTests`, `StockReservationWorkflowTests` | inventory, learning/05, learning/06, learning/07 |
+| `Apis/Inventory/nShop.Inventory.Application/Authorization/**`, `nShop.Security.Abstractions/**` | Nine-permission map, exact Actor+Tenant+Permission authorization, fail-closed behavior, execution contexts | Authorization UnitTests, `InventoryGrpcTests`, `RealJwtInventoryGrpcTests` | inventory, cross-cutting, learning/09, learning/12 |
 | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/**` (incl. Migrations) | Schema, constraints, tenant filters; migrations are not applied automatically (KL-31) | `InventoryPersistenceTests` | inventory, data-stores, learning/09 |
 | `Apis/Inventory/nShop.Inventory.Infrastructure/Publishing/**`, `Infrastructure/nShop.Infrastructure.EventBus.Kafka/**` | Outbox delivery, Kafka key and config (KL-21) | `OutboxPublisherTests`; re-run `docs/knowledge-base/tools/verification/topic-05-outbox` and `topic-10-observability` | inventory, messaging-map, learning/05, learning/10 |
-| `Apis/Inventory/nShop.Inventory.Api/**` | Authentication, tenant resolution, status mapping | `InventoryGrpcTests` | inventory, cross-cutting, learning/09 |
+| `Apis/Inventory/nShop.Inventory.Api/**` | Authentication, actor/tenant resolution, gRPC error mapping, environment/authority startup policy | `InventoryGrpcTests`, `RealJwtInventoryGrpcTests` | inventory, cross-cutting, learning/09 |
 | `nShop.AppHost/**`, `nShop.Shared/ServiceConnectionNames.cs` | Resource names ↔ connection-string names (KL-18) | none (manual run) | architecture, configuration-map |
 | `nShop.ServiceDefaults/**`, `nShop.AppDefaults/**` | Telemetry, health, resilience for every service | none | cross-cutting, learning/10 |
 | `**/*.csproj` | Version drift (KL-28), project graph | full build | repository-map, learning/08 |
@@ -36,6 +37,7 @@ left column, re-verify the listed documents and update their `Last verified` dat
 - Does a new Catalog read path depend on the read models? Remember KL-11, KL-13, and KL-18.
 - Does a new Inventory mutation take the balance advisory lock **before** `FOR UPDATE`, and lock multiple balances in a deterministic order?
 - Is the tenant taken from a trusted source (the claim), never from the request body?
+- Does every new externally invokable Inventory request have an exact permission mapping and no bypass path? Do not introduce unmapped requests, caller bypass flags, nested privileged sends, or System tenant access.
 - Does a new Inventory query filter by tenant explicitly? Repositories pass `tenantId` into every LINQ predicate **and**
   every raw SQL statement (`FromSqlInterpolated`, `pg_advisory_xact_lock` keys), for example
   `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/Repositories/StockBalanceRepository.cs:38-44`. Do not

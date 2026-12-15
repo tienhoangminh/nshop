@@ -12,7 +12,7 @@
 | `nShop.AppDefaults/` | The same for **worker** apps (SyncService) | lib |
 | `nShop.Core/` | Seedwork (`SeedWork/`), `IntegrationEvent/`, stream and type name mappers, `ProjectionRevisionClassifier`, `ProjectionEventMetadata` | lib |
 | `nShop.Shared/` | `ServiceConnectionNames`, `GuidHelpers` | lib |
-| `nShop.Security.Abstractions/` | Execution-context records (unused in production, KL-29) | lib |
+| `nShop.Security.Abstractions/` | Execution-context records (`ActorIdentity`, tenant/system contexts); wired into Inventory operation authorization | lib |
 | `nShop.Core.Constants/`, `nShop.Core.Api.Abstractions/` | Placeholders (`Class1` only) | lib |
 | `Tenancy/nShop.Tenancy.Abstractions/` | Tenant model, resolvers, host matchers (mostly unused) | lib |
 | `Aspire/nShop.Aspire.EventStoreDB/` | Custom Aspire resource for EventStoreDB `23.10.1-jammy` | dev lib |
@@ -56,7 +56,7 @@ flowchart TD
   CatAbs --> Core & Tenancy[Tenancy.Abstractions]
   InvApi[Inventory.Api] --> InvApp[Inventory.Application] & InvInfra[Inventory.Infrastructure] & SvcDef
   InvInfra --> EvBus & InvApp & InvDom[Inventory.Domain]
-  InvApp --> Core & InvDom
+  InvApp --> Core & InvDom & Security[Security.Abstractions]
   InvClient[Inventory.Client] --> InvApi
   ESDBRepo & EvBus & Pull --> Core
   Core --> Shared

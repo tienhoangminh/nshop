@@ -38,11 +38,12 @@ Code: `Apis/Catalog/nShop.Catalog.SyncService.MongoDb/MongoDbReadModelSyncEventH
 
 | Status | Likely cause | Check |
 | --- | --- | --- |
-| Unauthenticated | Missing or invalid JWT | Authority, audience, signing key; `Apis/Inventory/nShop.Inventory.Api/Program.cs:37-54` |
-| PermissionDenied | Token has no valid `tenant_id` claim | `Apis/Inventory/nShop.Inventory.Api/Tenancy/HttpInventoryTenantContext.cs` |
-| AlreadyExists | Idempotency key or request ID reused with a different payload | `Apis/Inventory/nShop.Inventory.Application/OperationRequestFingerprint.cs`; `Apis/Inventory/nShop.Inventory.Application/Handlers/ReserveStockCommandHandler.cs:40-52` |
+| Unauthenticated | Missing/invalid JWT, missing/unknown/duplicate `actor_kind`, missing/invalid subject, or invalid execution context | Authority/audience/signing key (`Apis/Inventory/nShop.Inventory.Api/Program.cs`); `HttpInventoryActorContext.cs` |
+| PermissionDenied | Missing/invalid/empty `tenant_id` claim; valid actor without the operation permission; System actor on a tenant operation | `HttpInventoryTenantContext.cs`; `Application/Authorization/AuthorizationBehavior.cs`; `InventoryRequestAuthorizationMap.cs` |
+| Unavailable | Authorization authority/resolver unavailable or timed out (after retries) | `InventoryAuthorizer.cs`; check resolver registration/startup authority for the environment |
+| AlreadyExists | Idempotency key or request ID reused with a different payload | `Apis/Inventory/nShop.Inventory.Application/OperationRequestFingerprint.cs`; `ReserveStockCommandHandler.cs` |
 | FailedPrecondition | Insufficient available stock, or the reservation is not in the `Reserved` state (also returned for a retried release or fulfill, KL-22) | the handler in question |
-| NotFound | Balance or reservation missing **for this tenant** (EF query filter) | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs:29-36` |
+| NotFound | Balance or reservation missing **for this tenant** after caller-tenant authorization succeeds (EF query filter) | `Apis/Inventory/nShop.Inventory.Infrastructure/Persistence/InventoryDbContext.cs` |
 | Internal | Unexpected exception (DB down, missing schema KL-31, unique violation) | the "Inventory gRPC operation failed" log |
 
 ## P5: Inventory events are not appearing in Kafka, or the outbox queue is growing
